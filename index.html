@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agricola: All Creatures Big and Small Automa Helper</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a202c;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 flex items-center justify-center min-h-screen p-4">
+
+<div class="bg-gray-800 p-6 sm:p-8 rounded-2xl shadow-2xl w-full max-w-2xl border border-gray-700">
+    <h1 class="text-3xl font-bold text-center mb-2 text-yellow-300">Automa Helper</h1>
+    <h2 class="text-xl text-center text-gray-400 mb-6">Agricola: All Creatures Big and Small</h2>
+
+    <!-- Automa Board State -->
+    <div class="bg-gray-700 p-4 rounded-xl mb-6 shadow-inner">
+        <h3 class="text-lg font-semibold mb-3">Update Board State (Borders)</h3>
+        <p class="text-sm text-gray-400 mb-4">Enter the total number of borders for each row (those on the board plus in the supply).</p>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div class="flex flex-col items-center">
+                <label for="row1" class="text-sm text-gray-300">Row 1</label>
+                <input id="row1" type="number" value="4" min="0" class="w-full text-center bg-gray-600 border border-gray-500 rounded-md p-2 mt-1 focus:outline-none focus:ring focus:border-blue-300 transition-colors duration-200">
+            </div>
+            <div class="flex flex-col items-center">
+                <label for="row2" class="text-sm text-gray-300">Row 2</label>
+                <input id="row2" type="number" value="0" min="0" class="w-full text-center bg-gray-600 border border-gray-500 rounded-md p-2 mt-1 focus:outline-none focus:ring focus:border-blue-300 transition-colors duration-200">
+            </div>
+            <div class="flex flex-col items-center">
+                <label for="row3" class="text-sm text-gray-300">Row 3</label>
+                <input id="row3" type="number" value="2" min="0" class="w-full text-center bg-gray-600 border border-gray-500 rounded-md p-2 mt-1 focus:outline-none focus:ring focus:border-blue-300 transition-colors duration-200">
+            </div>
+            <div class="flex flex-col items-center">
+                <label for="row4" class="text-sm text-gray-300">Row 4</label>
+                <input id="row4" type="number" value="2" min="0" class="w-full text-center bg-gray-600 border border-gray-500 rounded-md p-2 mt-1 focus:outline-none focus:ring focus:border-blue-300 transition-colors duration-200">
+            </div>
+        </div>
+    </div>
+
+    <!-- Controls Section -->
+    <div class="flex flex-col sm:flex-row justify-center items-center gap-4 mb-6">
+        <button id="nextRoundButton" class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 px-6 rounded-full shadow-lg transition-transform duration-200 transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-purple-500 focus:ring-opacity-50 w-full sm:w-auto">
+            Next Round
+        </button>
+        <button id="rollButton" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-full shadow-lg transition-transform duration-200 transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-blue-500 focus:ring-opacity-50 w-full sm:w-auto">
+            Roll D12
+        </button>
+    </div>
+
+    <!-- Dice Roll Result -->
+    <div class="text-center mb-6">
+        <div id="rollResult" class="text-6xl font-extrabold text-white drop-shadow-lg">0</div>
+    </div>
+
+    <!-- Action Section -->
+    <div class="bg-gray-700 p-4 rounded-xl shadow-inner">
+        <h3 class="text-lg font-semibold mb-2">Automa's Action</h3>
+        <p id="automaAction" class="text-lg text-yellow-300 font-semibold">Roll the die to see what the Automa does!</p>
+    </div>
+
+    <!-- Reset Button -->
+    <div class="text-center mt-6">
+        <button id="resetButton" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-full shadow-md transition-transform duration-200 transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-red-500 focus:ring-opacity-50">
+            Reset All
+        </button>
+    </div>
+</div>
+
+<script>
+    // Get references to all necessary elements
+    const nextRoundButton = document.getElementById('nextRoundButton');
+    const rollButton = document.getElementById('rollButton');
+    const rollResult = document.getElementById('rollResult');
+    const automaAction = document.getElementById('automaAction');
+    const resetButton = document.getElementById('resetButton');
+
+    // Get references for border inputs
+    const borderInputs = {
+        row1: document.getElementById('row1'),
+        row2: document.getElementById('row2'),
+        row3: document.getElementById('row3'),
+        row4: document.getElementById('row4'),
+    };
+
+    // Function to roll a D12
+    function rollDie() {
+        return Math.floor(Math.random() * 12) + 1;
+    }
+
+    // Function to determine the Automa's action based on the roll and board state
+    function getAutomaAction(roll) {
+        if (roll >= 1 && roll <= 8) {
+            const actions = {
+                1: "Wood",
+                2: "Stone",
+                3: "Build Borders (Wood or Stone)",
+                4: "Building Resources / Expand",
+                5: "Build Stall / Feeding Trough(s)",
+                6: "Reed (Sheep) / Pigs (Sheep)",
+                7: "Upgrade Stables / Special Building",
+                8: "Cows (Pigs) / Horses (Sheep)"
+            };
+            return `Rolled a ${roll}. The Automa takes the **${actions[roll]}** action.`;
+        } else {
+            // Logic for rolls 9-12
+            const rowBorders = [
+                { row: 1, count: parseInt(borderInputs.row1.value) },
+                { row: 2, count: parseInt(borderInputs.row2.value) },
+                { row: 3, count: parseInt(borderInputs.row3.value) },
+                { row: 4, count: parseInt(borderInputs.row4.value) }
+            ];
+
+            // Sort rows to find primary and secondary
+            rowBorders.sort((a, b) => b.count - a.count);
+            const primaryCount = rowBorders[0].count;
+            const primaryRows = rowBorders.filter(row => row.count === primaryCount);
+
+            const secondaryCount = rowBorders.length > primaryRows.length ? rowBorders[primaryRows.length].count : null;
+            const secondaryRows = secondaryCount !== null ? rowBorders.filter(row => row.count === secondaryCount) : [];
+
+            if (roll === 9 || roll === 10) {
+                // Primary row logic
+                if (primaryRows.length > 1) {
+                    const rowNames = primaryRows.map(r => r.row).join(' and ');
+                    return `Rolled a ${roll}. Rows **${rowNames}** are tied for the primary action. Choose the action that scores the Automa more points.`;
+                }
+                const primaryRow = primaryRows[0].row;
+                const action = roll === 9 ? "left two actions" : "right two actions";
+                return `Rolled a ${roll}. Automa targets Row ${primaryRow} (Primary). It takes the **${action}**.`;
+            } else { // roll === 11 or 12
+                // Secondary row logic
+                if (secondaryRows.length === 0) {
+                    return `Rolled a ${roll}. There is no secondary row to choose from. Reroll the D12.`;
+                }
+                if (secondaryRows.length > 1) {
+                    const rowNames = secondaryRows.map(r => r.row).join(' and ');
+                    return `Rolled a ${roll}. Rows **${rowNames}** are tied for the secondary action. Choose the action that scores the Automa more points.`;
+                }
+                const secondaryRow = secondaryRows[0].row;
+                const action = roll === 11 ? "left two actions" : "right two actions";
+                return `Rolled a ${roll}. Automa targets Row ${secondaryRow} (Secondary). It takes the **${action}**.`;
+            }
+        }
+    }
+
+    // Event listener for the Next Round button
+    nextRoundButton.addEventListener('click', () => {
+        if (parseInt(borderInputs.row1.value) > 0) {
+            borderInputs.row1.value = parseInt(borderInputs.row1.value) - 1;
+        } else if (parseInt(borderInputs.row2.value) > 0) {
+            borderInputs.row2.value = parseInt(borderInputs.row2.value) - 1;
+        } else if (parseInt(borderInputs.row3.value) > 0) {
+            borderInputs.row3.value = parseInt(borderInputs.row3.value) - 1;
+        } else if (parseInt(borderInputs.row4.value) > 0) {
+            borderInputs.row4.value = parseInt(borderInputs.row4.value) - 1;
+        }
+    });
+
+    // Event listener for the Roll button
+    rollButton.addEventListener('click', () => {
+        const roll = rollDie();
+        rollResult.textContent = roll;
+
+        const actionText = getAutomaAction(roll);
+        automaAction.innerHTML = actionText;
+    });
+
+    // Event listener for the Reset button
+    resetButton.addEventListener('click', () => {
+        rollResult.textContent = '0';
+        automaAction.textContent = 'Roll the die to see what the Automa does!';
+        // Reset border inputs to initial values
+        borderInputs.row1.value = '4';
+        borderInputs.row2.value = '0';
+        borderInputs.row3.value = '2';
+        borderInputs.row4.value = '2';
+    });
+
+</script>
+
+</body>
+</html>
