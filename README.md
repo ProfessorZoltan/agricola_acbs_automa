@@ -1,8 +1,8 @@
-# ACBS EDPS Solo Companion
+# ACBS Solo Companion for EDP's Solo Rules
 
 A browser companion for solo play of *Agricola: All Creatures Big and Small*. You choose one of two opponents:
 
-- **EDPS Automa**: EDP's solo rules (EDPS). The Automa rolls a D12 to choose its actions and scores by the EDPS rules.
+- **Automa ([EDP's solo rules](https://boardgamegeek.com/thread/2474914/solo-edps-solo-rules-for-agricola-all-creatures-bi))**: the Automa rolls a D12 to choose its actions and scores by EDP's solo rules. The rules are described in the BoardGameGeek forum thread linked here.
 - **Strategic bot**: a computer player that uses the full player rules on its own farm and scores like a player.
 
 The app can also record your own farm and calculate your score.
@@ -80,9 +80,9 @@ Measured strength:
 
 | Test | Bot average | Opponent average | Bot wins | Source |
 |---|---|---|---|---|
-| Bot plays the player's side against the EDPS Automa, Advanced mode | 49.9 | 52.1 (EDPS Automa) | 38 of 96 | Self-play run with seeds 5000–5095 |
+| Bot plays the player's side against the Automa from EDP's solo rules, Advanced mode | 49.9 | 52.1 (Automa) | 38 of 96 | Self-play run with seeds 5000–5095 |
 
-The weights of the rating were tuned with self-play games against the EDPS Automa. They are in `W8` at the top of `js/bot.js`.
+The weights of the rating were tuned with self-play games against the Automa from EDP's solo rules. They are in `W8` at the top of `js/bot.js`.
 
 Limits of the bot:
 
@@ -104,22 +104,22 @@ Open `index.html` in a browser. No build step or server is needed. The app also 
 
 | Mode | Special buildings in play | Source |
 |---|---|---|
-| Basic | 0 | EDPS setup |
-| Advanced | 4, drawn at random | EDPS setup |
-| Expert | 8, drawn at random | EDPS setup |
+| Basic | 0 | EDP's solo rules, setup |
+| Advanced | 4, drawn at random | EDP's solo rules, setup |
+| Expert | 8, drawn at random | EDP's solo rules, setup |
 
 You can also pick the buildings by hand. The setup screen lets you change the Automa's points per expansion, trough and border, and add points for unused resources and borders.
 
 ## Corrections to the earlier helper
 
-The earlier version of `index.html` was a dice helper. Checking it against the EDPS text found these differences. The new app fixes them.
+The earlier version of `index.html` was a dice helper. Checking it against the text of EDP's solo rules found these differences. The new app fixes them.
 
 | Issue in the earlier helper | Behavior in this app | Source |
 |---|---|---|
-| Next Round did not add a border to row 2 for the Expand space, and taking Expand did not reset row 2. | Each refill adds one border to Expand. Row 2's count includes it. Taking Expand clears it. | EDPS "Setup" and "Course of play" |
-| Tied rows were resolved by choosing the higher-scoring row. | Tied rows are resolved at random. | EDPS "Automa actions" |
-| With a tie for the top row, rolls of 11 and 12 used the next-lower row. | Rolls of 11 and 12 use the other tied row as the secondary row. | EDPS "Automa actions" |
-| The helper did not track occupied spaces or compare the two spaces of a pair. | The app tracks occupancy, rerolls when both spaces are unavailable, and otherwise takes the option worth more points now. | EDPS "Automa actions" |
+| Next Round did not add a border to row 2 for the Expand space, and taking Expand did not reset row 2. | Each refill adds one border to Expand. Row 2's count includes it. Taking Expand clears it. | EDP's solo rules, "Setup" and "Course of play" |
+| Tied rows were resolved by choosing the higher-scoring row. | Tied rows are resolved at random. | EDP's solo rules, "Automa actions" |
+| With a tie for the top row, rolls of 11 and 12 used the next-lower row. | Rolls of 11 and 12 use the other tied row as the secondary row. | EDP's solo rules, "Automa actions" |
+| The helper did not track occupied spaces or compare the two spaces of a pair. | The app tracks occupancy, rerolls when both spaces are unavailable, and otherwise takes the option worth more points now. | EDP's solo rules, "Automa actions" |
 
 ## Simplifications
 
@@ -138,7 +138,7 @@ The engine tests check the bonus table, the row counts after setup and refill, r
 
 The farm tests check pastures, building walls, trough doubling, the capacity solver, expansions added on either side, the Walls cost and refunds, returning animals that do not fit, building placement, breeding with limited room, the choice of newborns, the Pen, moving animals between holdings, Organic Farm, Carpenter moves, the Breeding Station with the Ranch, and 100 random games with the farm recorded. In the random games the test player also moves animals between holdings, and the test checks after every step that each animal is on a space that can hold it.
 
-The bot tests check a new game against the bot, a single bot turn, fencing a pasture, that the rating equals the exact score at game end, repeatable games from the same seed, and self-play games in all three modes (including one with every special building). After every step of the self-play games they check that both farms are valid and that building ownership matches the farms. A strength check requires an average of at least 40 points against the EDPS Automa.
+The bot tests check a new game against the bot, a single bot turn, fencing a pasture, that the rating equals the exact score at game end, repeatable games from the same seed, and self-play games in all three modes (including one with every special building). After every step of the self-play games they check that both farms are valid and that building ownership matches the farms. A strength check requires an average of at least 40 points against the Automa from EDP's solo rules.
 
 ## Engine and bot API
 
@@ -174,4 +174,4 @@ The farm rules run for one side at a time. The player's farm is `s.pf`. The bot'
 
 ## Credits
 
-The solo rules are EDP's solo rules for *Agricola: All Creatures Big and Small*, published on BoardGameGeek (thread 2474914). *Agricola: All Creatures Big and Small* is a game by Uwe Rosenberg.
+The solo rules are EDP's solo rules for *Agricola: All Creatures Big and Small*, published on BoardGameGeek: [EDP's solo rules](https://boardgamegeek.com/thread/2474914/solo-edps-solo-rules-for-agricola-all-creatures-bi). *Agricola: All Creatures Big and Small* is a game by Uwe Rosenberg.

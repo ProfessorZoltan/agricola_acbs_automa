@@ -1,12 +1,12 @@
 /*
- * EDPS solo rules engine for Agricola: All Creatures Big and Small.
+ * Engine for EDP's solo rules for Agricola: All Creatures Big and Small.
  *
  * The engine owns all game state as a plain JSON object, so the UI can
  * save it and undo it, and the bot (js/bot.js) can copy it to simulate moves.
  *
  * The engine tracks the shared game board, the shared supply (expansions,
  * stall tiles, troughs, special buildings) and the opponent. The opponent is
- * either the EDPS Automa (s.automa) or the strategic bot, whose farm (s.bot)
+ * either the Automa from EDP's solo rules (s.automa) or the strategic bot, whose farm (s.bot)
  * follows the full player rules. The player's farm (s.pf) is recorded only
  * when settings.recordFarm is on.
  */
@@ -403,7 +403,7 @@
     };
     SPACES.forEach((sp) => { s.spaces[sp.id] = { occupant: null, goods: {} }; });
     BLD.list.forEach((b) => { s.buildings[b.id] = { inPlay: b.basic || extra.includes(b.id), owner: null }; });
-    log(s, 'game', `New game (${m.label}) against ${s.bot ? 'the strategic bot' : 'the EDPS Automa'}. ${start === 'player' ? 'You are' : `The ${opponentName(s)} is`} start player.`);
+    log(s, 'game', `New game (${m.label}) against ${s.bot ? 'the strategic bot' : "the Automa (EDP's solo rules)"}. ${start === 'player' ? 'You are' : `The ${opponentName(s)} is`} start player.`);
     const inPlay = BLD.list.filter((b) => !b.basic && s.buildings[b.id].inPlay).map((b) => b.name);
     if (inPlay.length) log(s, 'game', `Special buildings in play: ${inPlay.join(', ')}.`);
     startRound(s);
@@ -1275,7 +1275,7 @@
   function fmt(n) { return Number.isInteger(n) ? String(n) : n.toFixed(1); }
 
   const opponentName = (s) => (s.bot ? 'bot' : 'Automa');
-  // The opponent's score: the EDPS Automa's score, or the bot's farm score.
+  // The opponent's score: the Automa's score under EDP's solo rules, or the bot's farm score.
   function opponentScore(s) {
     return s.bot ? asSide('automa', () => pfScore(s)).total : automaScore(s).total;
   }

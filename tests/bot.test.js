@@ -137,7 +137,7 @@ test('games with every special building in play finish with valid farms', () => 
   }
 });
 
-test('the bot scores well against the EDPS Automa (strength check)', () => {
+test("the bot scores well against the Automa from EDP's solo rules (strength check)", () => {
   const scores = [];
   for (let g = 0; g < 8; g++) {
     const s = playGame(500 + g, { opponent: 'edps' });

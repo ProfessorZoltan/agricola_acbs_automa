@@ -1,4 +1,4 @@
-/* UI for the EDPS solo companion. All rules live in engine.js. */
+/* UI for the solo companion (EDP's solo rules). All rules live in engine.js. */
 (function () {
   'use strict';
   const E = window.ACBS;
@@ -1037,7 +1037,7 @@
   function showRules() {
     openDialog(`<div class="rules">
       <h2>How to play with this companion</h2>
-      <p>This app runs EDP's solo rules for <em>Agricola: All Creatures Big and Small</em> (from the BoardGameGeek thread "EDP's solo rules"). You need your physical copy: you play your own farm on the table, and the app plays the Automa.</p>
+      <p>This app runs EDP's solo rules for <em>Agricola: All Creatures Big and Small</em> (from the BoardGameGeek thread <a href="https://boardgamegeek.com/thread/2474914/solo-edps-solo-rules-for-agricola-all-creatures-bi" target="_blank" rel="noopener">EDP's solo rules</a>). You need your physical copy: you play your own farm on the table, and the app plays the Automa.</p>
       <h3>Each round</h3>
       <ol>
         <li><strong>Refill:</strong> the app refills every action space and moves the top border from the supply to Expand.</li>
@@ -1052,12 +1052,12 @@
         <tr><td>11 / 12</td><td>Left / right pair of the secondary row</td></tr>
       </table>
       <p>Primary and secondary rows are the rows with the most and second-most borders. Borders count if they are next to the row in the supply or on an action space in the row (Expand is in row 2). Ties are settled at random among the tied rows.</p>
-      <p>If both spaces of the pair are occupied or would have no effect, the Automa rerolls. If only one is usable, it takes that one. If both are usable, it takes the one that scores more points right now. Wood, stone and borders use the special tie rules from EDPS: most wood (tie: start player space), most stone, most borders built. Building resources / Expand compares points, then the number of items.</p>
+      <p>If both spaces of the pair are occupied or would have no effect, the Automa rerolls. If only one is usable, it takes that one. If both are usable, it takes the one that scores more points right now. Wood, stone and borders use the special tie rules from EDP's solo rules: most wood (tie: start player space), most stone, most borders built. Building resources / Expand compares points, then the number of items.</p>
       <h3>The Automa's farm</h3>
       <ul>
         <li>The Automa keeps any number of animals next to its board and breeds like a player.</li>
         <li>It builds as many borders as it can pay for and place. It builds as many troughs as score points. It places buildings and troughs in reading order (top-left to bottom-right, including expansions to the right).</li>
-        <li>Special building effects trigger for the Automa as the EDPS building notes describe. One example: the Cattle Market always turns reed into animals.</li>
+        <li>Special building effects trigger for the Automa as the building notes in EDP's solo rules describe. One example: the Cattle Market always turns reed into animals.</li>
         <li>Scoring: animals, animal bonus and buildings as normal, plus 4 per expansion, 1 per trough and ½ per built border. You can change these values at setup.</li>
       </ul>
       <h3>Recording your farm</h3>

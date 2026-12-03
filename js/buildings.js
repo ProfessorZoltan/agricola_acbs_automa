@@ -1,5 +1,5 @@
 /*
- * Special building catalog for the EDPS solo companion.
+ * Special building catalog for the solo companion (EDP's solo rules).
  *
  * Data is taken from the rulebook appendix (cost, point value, placement).
  * Summaries are short paraphrases for quick reference at the table.
