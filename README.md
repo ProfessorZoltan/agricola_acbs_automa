@@ -1,6 +1,11 @@
 # ACBS EDPS Solo Companion
 
-A browser companion for solo play of *Agricola: All Creatures Big and Small* with EDP's solo rules (EDPS). It runs the Automa opponent. It can also record the player's own farm and calculate the player's score.
+A browser companion for solo play of *Agricola: All Creatures Big and Small*. You choose one of two opponents:
+
+- **EDPS Automa**: EDP's solo rules (EDPS). The Automa rolls a D12 to choose its actions and scores by the EDPS rules.
+- **Strategic bot**: a computer player that uses the full player rules on its own farm and scores like a player.
+
+The app can also record your own farm and calculate your score.
 
 This app requires a copy of the physical game. It does not include the game's art, card text or rulebook. Building summaries are short paraphrases for reference during play.
 
@@ -44,6 +49,45 @@ Capacity rules used by the app:
 | Feeding trough on an unenclosed space | 1 animal | Rulebook p. 5 |
 | Fully used farm expansion (every space has a tile or trough, or is in a pasture) | 4 points | Rulebook p. 8 |
 
+## Playing against the strategic bot
+
+Choose **Strategic bot** at setup. The bot uses the same rules as the player:
+
+- It pays for borders, troughs, stalls, stables and special buildings, and places them on real spaces of its own farm.
+- It must house its animals. Animals without room go back to the supply.
+- It breeds only when it has room for the newborns, and it uses its building effects (for example Farm Well, Home Workshop, Joinery, Trading Station, Stone Carver and Breeding Station).
+- It scores like a player: animals, animal bonus, buildings and 4 points per fully used expansion.
+
+On the bot's turn, press **Bot's turn** (or R), or turn on auto-play. The log and the **Bot decision** panel say what it took and what it built, and the bot's farm highlights the new borders, troughs and buildings. Copy these to the physical board if you keep one in sync.
+
+### How the bot decides
+
+1. It lists every action space it can use. For the Special Building space it lists each building and payment option it can afford.
+2. For each option it simulates the whole action on a copy of the game. It chooses where to place borders (by testing rectangles of farm spaces), troughs, stalls, stables and buildings, and which animal, resource or newborn to take.
+3. It rates each result. The rating is its score after the action, plus estimates for future value:
+   - animals that can still breed in the remaining breeding phases, as far as its farm has room for them;
+   - free room for more animals;
+   - building resources and unused borders;
+   - farm expansions that are not fully used yet.
+
+   These estimates shrink during the last two rounds and reach zero at the end of the game, so the final decisions use the exact score.
+4. It also tries the 5 best options together with a second action in the same round. This lets it see pairs such as taking wood and then building fences.
+5. It takes the option with the highest rating. It breaks ties at random.
+
+Measured strength:
+
+| Test | Bot average | Opponent average | Bot wins | Source |
+|---|---|---|---|---|
+| Bot plays the player's side against the EDPS Automa, Advanced mode | 49.9 | 52.1 (EDPS Automa) | 38 of 96 | Self-play run with seeds 5000–5095 |
+
+The weights of the rating were tuned with self-play games against the EDPS Automa. They are in `W8` at the top of `js/bot.js`.
+
+Limits of the bot:
+
+- It does not use the Assembly Hall or the Carpenter.
+- It does not plan around the player's next moves.
+- It looks ahead only within the current round.
+
 ## How to run it
 
 Open `index.html` in a browser. No build step or server is needed. The app also works on GitHub Pages.
@@ -85,16 +129,22 @@ The earlier version of `index.html` was a dice helper. Checking it against the E
 ## Tests
 
 ```bash
-node --test tests/engine.test.js tests/farm.test.js
+node --test tests/engine.test.js tests/farm.test.js tests/bot.test.js
 ```
 
 The engine tests check the bonus table, the row counts after setup and refill, random tie resolution, the Expand comparison, 300 random games, and 60 games with every special building in play.
 
 The farm tests check pastures, building walls, trough doubling, the capacity solver, expansions added on either side, the Walls cost and refunds, returning animals that do not fit, building placement, breeding with limited room, the choice of newborns, the Pen, moving animals between holdings, Organic Farm, Carpenter moves, the Breeding Station with the Ranch, and 100 random games with the farm recorded. In the random games the test player also moves animals between holdings, and the test checks after every step that each animal is on a space that can hold it.
 
-## Engine API for a future bot
+The bot tests check a new game against the bot, a single bot turn, fencing a pasture, that the rating equals the exact score at game end, repeatable games from the same seed, and self-play games in all three modes (including one with every special building). After every step of the self-play games they check that both farms are valid and that building ownership matches the farms. A strength check requires an average of at least 40 points against the EDPS Automa.
 
-`js/engine.js` has no DOM code. It loads in the browser as `window.ACBS` and in Node with `require('./js/engine.js')`. All game state is one plain JSON object, so a bot can clone it, simulate moves and compare results.
+## Engine and bot API
+
+`js/engine.js` has the rules and no DOM code. It loads in the browser as `window.ACBS` and in Node with `require('./js/engine.js')`. All game state is one plain JSON object, so a bot can clone it, simulate moves and compare results.
+
+The farm rules run for one side at a time. The player's farm is `s.pf`. The bot's farm is `s.bot`, which exists when `settings.opponent` is `'bot'`. In both modes the opponent's id in the state is `'automa'`. The farm functions below act on the player's farm by default. To act on the bot's farm, call them inside `asSide('automa', fn)`.
+
+`js/bot.js` has the bot's decisions. It loads as `window.ACBS_BOT` and with `require('./js/bot.js')`.
 
 | Function | Purpose |
 |---|---|
@@ -110,7 +160,15 @@ The farm tests check pastures, building walls, trough doubling, the capacity sol
 | `pfEdge`, `pfCell`, `pfPick`, `pfDone` | Complete farm steps: place a border, tap a space, choose an option, finish the step. |
 | `pfBuildable(s, id)`, `pfAbility(s, name, arg)` | Check whether the player can build a special building, and use any-time building abilities. |
 | `holdingAt(s, r, c)`, `pfSetHolding(s, r, c, animals)`, `pfAutoArrange(s)` | Read and set the animals in one pasture or building, or rearrange all animals. Each space stores its animals in `cell.a`. |
+| `asSide(who, fn)`, `farmOf(s, who)`, `opponentScore(s)` | Run farm functions for the player (`'player'`) or the bot (`'automa'`), get a side's farm, and get the opponent's score in either mode. |
 | `mulberry32(seed)` | Seeded random generator for repeatable simulations. |
+
+| Bot function (`js/bot.js`) | Purpose |
+|---|---|
+| `takeTurn(s, rng, who)` | Plays one turn or Steward's Office action for side `who` (`'automa'` by default). Returns the decision record, which is also stored in `s.lastBot`. |
+| `breed(s, rng, sides)` | Runs the bot's before-breeding buildings, the breeding phase and the bot's breeding choices. |
+| `resolvePending(s, who)` | Completes open farm steps of the bot, such as Farm Well at the start of a round. |
+| `evaluate(s, who)` | The bot's rating of a position, in points. |
 
 ## Credits
 

@@ -106,7 +106,7 @@
       <svg class="icon brand-icon"><use href="#i-sheep"/></svg>
       <div>
         <h1>All Creatures Solo Companion</h1>
-        <p class="subtitle">EDP's solo rules · Automa opponent</p>
+        <p class="subtitle">EDP's solo rules · Automa or strategic bot opponent</p>
       </div>
     </div>
     <div id="roundTrack" class="round-track" aria-label="Round"></div>
@@ -121,7 +121,7 @@
   <main id="setupScreen" class="setup hidden">
     <section class="card setup-card">
       <h2>New solo game</h2>
-      <p class="muted">Set up your physical copy as usual. This app runs the Automa: its board, its die rolls, its decisions, its farm and its score. You can also record your own farm in the app, so it tracks your supply and calculates your score.</p>
+      <p class="muted">Set up your physical copy as usual. This app runs your opponent: its decisions, its farm and its score. Choose the EDPS Automa or the strategic bot. You can also record your own farm in the app, so it tracks your supply and calculates your score.</p>
 
       <div class="form-grid">
         <fieldset>
@@ -143,12 +143,18 @@
         </fieldset>
 
         <fieldset>
+          <legend>Opponent</legend>
+          <label class="radio"><input type="radio" name="opponent" value="edps" checked> EDPS Automa: rolls a D12 to choose its actions and scores by the EDPS rules</label>
+          <label class="radio"><input type="radio" name="opponent" value="bot"> Strategic bot: plays by the full player rules on its own farm, builds borders, troughs and buildings, and scores like a player</label>
+        </fieldset>
+
+        <fieldset>
           <legend>Players</legend>
           <label class="field">Start player
             <select id="optStart" class="input">
               <option value="random">Random</option>
               <option value="player">You</option>
-              <option value="automa">Automa</option>
+              <option value="automa">Opponent</option>
             </select>
           </label>
           <label class="field">Your worker color
@@ -157,11 +163,11 @@
               <option value="red">Red</option>
             </select>
           </label>
-          <label class="check"><input id="optAuto" type="checkbox"> Play the Automa's turns automatically</label>
+          <label class="check"><input id="optAuto" type="checkbox"> Play the opponent's turns automatically</label>
           <label class="check"><input id="optFarm" type="checkbox" checked> Record my farm in the app: supply, animals, borders, troughs, stalls, buildings and score</label>
         </fieldset>
 
-        <fieldset>
+        <fieldset id="scoringFieldset">
           <legend>Automa scoring (difficulty)</legend>
           <p class="muted small">The EDPS defaults are 4 per expansion, 1 per trough and ½ per built border. Raise or lower them to change the difficulty.</p>
           <div class="score-opts">
@@ -188,7 +194,7 @@
       <div class="card board-card">
         <div class="card-head">
           <h2>Game board</h2>
-          <span class="muted small">The number on each space is its D12 value. Borders to the right of each row decide rolls 9–12.</span>
+          <span class="muted small" id="boardNote">The number on each space is its D12 value. Borders to the right of each row decide rolls 9–12.</span>
         </div>
         <div id="board" class="board"></div>
       </div>
@@ -207,13 +213,13 @@
 
     <section class="col-right">
       <div class="card">
-        <div class="card-head"><h2>Automa decision</h2></div>
+        <div class="card-head"><h2 id="decisionTitle">Automa decision</h2></div>
         <div id="decision" class="decision"></div>
       </div>
       <div class="card">
         <div class="card-head">
-          <h2>Automa farm</h2>
-          <label class="check small"><input id="toggleEdit" type="checkbox"> Corrections</label>
+          <h2 id="automaTitle">Automa farm</h2>
+          <label class="check small" id="editLabel"><input id="toggleEdit" type="checkbox"> Corrections</label>
         </div>
         <div id="automa"></div>
       </div>
@@ -228,6 +234,7 @@
 
   <script src="js/buildings.js"></script>
   <script src="js/engine.js"></script>
+  <script src="js/bot.js"></script>
   <script src="js/ui.js"></script>
 </body>
 </html>

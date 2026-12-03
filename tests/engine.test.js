@@ -1,4 +1,4 @@
-// Run with: node --test tests/engine.test.js tests/farm.test.js
+// Run with: node --test tests/engine.test.js tests/farm.test.js tests/bot.test.js
 const test = require('node:test');
 const assert = require('node:assert');
 const E = require('../js/engine.js');
