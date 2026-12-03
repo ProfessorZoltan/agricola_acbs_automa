@@ -1,6 +1,6 @@
 # ACBS EDPS Solo Companion
 
-A browser companion for solo play of *Agricola: All Creatures Big and Small* with EDP's solo rules (EDPS). It runs the Automa opponent. The player's own farm stays on the physical table.
+A browser companion for solo play of *Agricola: All Creatures Big and Small* with EDP's solo rules (EDPS). It runs the Automa opponent. It can also record the player's own farm and calculate the player's score.
 
 This app requires a copy of the physical game. It does not include the game's art, card text or rulebook. Building summaries are short paraphrases for reference during play.
 
@@ -15,6 +15,32 @@ This app requires a copy of the physical game. It does not include the game's ar
 - Runs breeding and building effects, then scores the Automa at game end.
 - Supports undo (button or Ctrl+Z) and saves the game in the browser between visits.
 - Provides a Corrections mode to adjust any count by hand.
+- Optionally records your farm (see below).
+
+## Recording your farm
+
+The setup option **Record my farm in the app** is on by default. You can also turn recording on during a game with **Start recording my farm**. When it is on:
+
+- Taking an action space adds its goods and animals to your supply.
+- For borders, feeding troughs, stalls, stables, farm expansions and special buildings, the app asks you to tap where you placed them on the farm shown in the app. It takes the cost from your supply. Play continues when you press **Done**.
+- The special building dialog shows only the buildings you can pay for and place, with the reason for each one you cannot build.
+- The app checks that your animals fit after every change. If they do not fit, it asks you to return animals before play continues.
+- At breeding, the app adds each newborn your farm has room for.
+- Building effects that gain animals, resources, borders, troughs or expansions create the matching step. Buildings with an effect you can use at any time (Cattle Market, Animal Trader, Building Firm, Assembly Hall) show a button on the farm panel.
+- Your score updates live and is used for the final result. You can enter a different score from your score pad instead.
+- **Edit farm** changes anything directly, at no cost, so the app matches the table.
+
+Capacity rules used by the app:
+
+| Holding | Capacity | Source |
+|---|---|---|
+| Pasture (a fully enclosed area; building walls count as borders) | 2 animals of one type per space | Rulebook p. 4 |
+| Cottage | 1 animal | Rulebook p. 5 |
+| Stall / stable | 3 / 5 animals of one type | Rulebook p. 4 |
+| Special buildings | As printed on the tile | Rulebook p. 4, pp. 9–12 |
+| Feeding trough in a pasture or building | Doubles the capacity; troughs in the same pasture multiply | Rulebook p. 5 |
+| Feeding trough on an unenclosed space | 1 animal | Rulebook p. 5 |
+| Fully used farm expansion (every space has a tile or trough, or is in a pasture) | 4 points | Rulebook p. 8 |
 
 ## How to run it
 
@@ -49,17 +75,22 @@ The earlier version of `index.html` was a dice helper. Checking it against the E
 
 ## Simplifications
 
-- The player's farm is not modeled. The app records the player's worker placements, the goods the player takes from spaces and the buildings the player builds. Use the +/- buttons in the shared supply for anything else.
+- Without farm recording, the app records only your worker placements, the goods you take from spaces and the buildings you build. Use the +/- buttons in the shared supply for anything else.
+- With farm recording, the app checks capacity by animal totals. It does not track which animals stand in which pasture. The Organic Farm effect and the Carpenter's moves are entered by hand.
+- When there is room for only some newborns, the app keeps the combination worth the most points.
+- With a Breeding Station, both of your round 8 breedings happen before any Ranch borders are placed.
 - The Automa places its buildings on its farm in reading order. The positions do not affect its score.
 - Cattle Market converts all of the Automa's reed, following the building text literally.
 
 ## Tests
 
 ```bash
-node --test tests/engine.test.js
+node --test tests/engine.test.js tests/farm.test.js
 ```
 
-The tests check the bonus table, the row counts after setup and refill, random tie resolution, the Expand comparison, 300 random games, and 60 games with every special building in play.
+The engine tests check the bonus table, the row counts after setup and refill, random tie resolution, the Expand comparison, 300 random games, and 60 games with every special building in play.
+
+The farm tests check pastures, building walls, trough doubling, the capacity solver, expansions added on either side, the Walls cost and refunds, returning animals that do not fit, building placement, breeding with limited room, the Pen, and 100 random games with the farm recorded.
 
 ## Engine API for a future bot
 
@@ -67,13 +98,17 @@ The tests check the bonus table, the row counts after setup and refill, random t
 
 | Function | Purpose |
 |---|---|
-| `newGame(settings, rng)` | Creates a game. `settings` holds `mode`, `buildings`, `startPlayer`, `playerColor`, `autoPlay` and `scoring`. |
+| `newGame(settings, rng)` | Creates a game. `settings` holds `mode`, `buildings`, `startPlayer`, `playerColor`, `autoPlay`, `recordFarm` and `scoring`. |
 | `playerCanTake(s, id)` | Reports whether the player can take action space `id`. |
 | `playerTakeSpace(s, id, details)` | Records the player's placement and its details. |
 | `automaTurn(s, rng)` | Runs one Automa turn and returns the full decision record. |
 | `playerExtraSkip(s)`, `playerPreBreeding(s, kind)` | Handle the extra-action phase and the pre-breeding buildings. |
 | `resolveBreeding(s, rng)`, `nextRound(s)` | Advance the game between rounds. |
 | `automaScore(s)`, `result(s, playerScore)` | Score the Automa and decide the winner. |
+| `pfScore(s)`, `pfFit(s)`, `analyzeFarm(s)` | Score the recorded farm, check whether the animals fit, and list pastures and holdings. |
+| `taskInfo(s)`, `taskSpots(s, task)` | Describe the open farm step and its valid spaces. Play waits while `s.pf.tasks` is not empty. |
+| `pfEdge`, `pfCell`, `pfPick`, `pfDone` | Complete farm steps: place a border, tap a space, choose an option, finish the step. |
+| `pfBuildable(s, id)`, `pfAbility(s, name, arg)` | Check whether the player can build a special building, and use any-time building abilities. |
 | `mulberry32(seed)` | Seeded random generator for repeatable simulations. |
 
 ## Credits

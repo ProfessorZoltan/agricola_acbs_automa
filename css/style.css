@@ -264,3 +264,49 @@ legend { font-family: var(--serif); font-weight: 700; color: var(--wood-dark); p
 .rules td, .rules th { border: 1px solid #d8c6a2; padding: .2rem .5rem; text-align: left; }
 .gameover-score { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .result-banner { font-family: var(--serif); font-size: 1.3rem; font-weight: 700; padding: .6rem .8rem; border-radius: 8px; background: #fff1c2; margin-top: .8rem; text-align: center; }
+
+/* ---------- Player farm ---------- */
+.pfarm-wrap { margin: .6rem 0; overflow-x: auto; padding-bottom: 2px; }
+.col-labels { display: grid; margin-bottom: 2px; }
+.col-label { font-size: .68rem; color: var(--muted); text-align: center; }
+.pfarm {
+  display: grid; grid-template-rows: 14px 66px 14px 66px 14px 66px 14px; width: max-content;
+  background: linear-gradient(#5f8a33, #4c7426); border-radius: 8px; padding: 4px; border: 3px solid var(--grass-dark);
+}
+.pfarm .post { background: #3d5e1f; border-radius: 3px; margin: 3px; }
+.pfarm .edge { border-radius: 3px; margin: 4px 1px; background: rgba(255, 255, 255, .12); }
+.pfarm .edge-v { margin: 1px 4px; }
+.pfarm .edge.on { background: #f0c63a; box-shadow: 0 0 0 1px #8a6a12 inset; }
+.pfarm .edge.wall { background: #8a6a3a; }
+.pfarm .edge.fresh { background: #ffe26a; box-shadow: 0 0 0 2px var(--player); }
+.pfarm .edge.clickable { cursor: pointer; }
+.pfarm .edge.clickable:not(.on):not(.wall) { background: rgba(255, 255, 255, .32); }
+.pfarm .edge.clickable:hover, .pfarm .edge.clickable:focus-visible { outline: 2px solid var(--player); outline-offset: 0; background: #ffe26a; }
+.pfarm .pcell { width: 74px; height: 66px; position: relative; border-width: 1px; }
+.pfarm .pcell.exp { border-style: dashed; }
+.pfarm .pcell.pasture { border-color: #2f4f14; }
+.pfarm .pcell.target { outline: 3px solid var(--player); outline-offset: -3px; cursor: pointer; }
+.pfarm .pcell.fresh { box-shadow: 0 0 0 3px #ffe26a inset; }
+.pfarm .pcell.clickable { cursor: pointer; }
+.pfarm .pcell.clickable:hover, .pfarm .pcell.clickable:focus-visible { filter: brightness(1.08); }
+.pfarm .pcell .tile { font-size: .66rem; line-height: 1.05; text-align: center; overflow: hidden; }
+.pfarm .cap-badge {
+  position: absolute; left: 2px; top: 2px; font-size: .6rem; font-weight: 700; background: rgba(255, 253, 246, .92);
+  border-radius: 3px; padding: 0 3px; color: var(--ink); max-width: 66px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pfarm .pcell .tile .icon { width: 16px; height: 16px; }
+.pfarm .pcell .tile .tname { display: block; max-height: 2.1em; overflow: hidden; }
+.pfarm .pcell .tile .pts { font-size: .6rem; white-space: nowrap; }
+.pfarm-wrap { display: inline-block; max-width: 100%; }
+.pfarm .pcell .tile ~ .trough { top: 2px; right: 2px; bottom: auto; width: 16px; height: 16px; }
+.side-label { font-size: .68rem; color: var(--muted); text-align: center; font-style: italic; }
+.fit { font-size: .85rem; margin: .5rem 0 0; padding: .3rem .5rem; border-radius: 5px; }
+.fit.ok { background: #e5efd6; }
+.fit.over { background: #f8dcd4; font-weight: 700; }
+.abilities { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin-top: .45rem; }
+.exp-ctl { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+.task-options { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem; }
+.bld.unavailable { opacity: .55; }
+.bld-why { font-size: .75rem; color: #9b2c1c; font-weight: 600; }
+.warn { color: #9b2c1c; }
+.dlg-row { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .4rem; }

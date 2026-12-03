@@ -95,6 +95,7 @@
       startPlayer: $('optStart').value,
       playerColor: $('optColor').value,
       autoPlay: $('optAuto').checked,
+      recordFarm: $('optFarm').checked,
       scoring: {
         expansion: num('scExp', 4), trough: num('scTrough', 1), border: num('scBorder', 0.5),
         unusedResource: num('scRes', 0), unusedBorder: num('scUBorder', 0),
@@ -129,6 +130,7 @@
     renderRoundTrack();
     renderPrompt();
     renderBoard();
+    renderPlayerFarm();
     renderDecision();
     renderAutoma();
     renderShared();
@@ -161,8 +163,15 @@
         <span>${icon('start')} Start player: ${whoName(S.roundStarter)}${S.startToken !== S.roundStarter ? ` (next round: ${whoName(S.startToken)})` : ''}</span>
       </div>`;
     const autoToggle = `<label class="check small"><input type="checkbox" id="chkAuto" ${S.settings.autoPlay ? 'checked' : ''}> Auto-play Automa</label>`;
+    if (E.pfBusy(S)) {
+      const tp = taskPrompt();
+      p.className = 'card prompt turn-player';
+      p.innerHTML = `<div>${tp.main}</div><div class="prompt-actions">${tp.actions}</div>`;
+      bindTaskPrompt(p);
+      return;
+    }
     if (S.phase === 'work' && who === 'player') {
-      main = `<h3>Round ${S.round}: your turn</h3><p>Place a worker on your board, then tap the same action space here.</p>${workers}`;
+      main = `<h3>Round ${S.round}: your turn</h3><p>Place a worker on your board, then tap the same action space here.${S.pf ? ' The app adds the goods to your supply and asks where you placed anything new.' : ''}</p>${workers}`;
       actions = autoToggle;
     } else if ((S.phase === 'work' || S.phase === 'extra') && who === 'automa') {
       main = `<h3>Round ${S.round}: Automa's ${S.phase === 'extra' ? "Steward's Office action" : 'turn'}</h3><p>${S.settings.autoPlay ? 'The Automa is rolling…' : 'Roll the D12 for the Automa (or press R).'}</p>${workers}`;
@@ -172,18 +181,22 @@
       actions = '<button id="btnSkipExtra" class="btn">Skip</button>';
     } else if (S.phase === 'breeding') {
       const extras = [];
-      if (E.owns(S, 'player', 'homeWorkshop')) extras.push('<button class="btn btn-small" data-pre="stall">Home Workshop: I built a stall</button>');
-      if (E.owns(S, 'player', 'joinery')) extras.push('<button class="btn btn-small" data-pre="trough">Joinery: I built a trough</button>');
+      const done = (S.pf && S.pf.preDone) || {};
+      const preBtn = (what, label) => `<button class="btn btn-small" data-pre="${what}" ${done[what] === S.round ? 'disabled' : ''}>${label}</button>`;
+      if (E.owns(S, 'player', 'homeWorkshop')) extras.push(preBtn('stall', S.pf ? 'Home Workshop: build a stall' : 'Home Workshop: I built a stall'));
+      if (E.owns(S, 'player', 'joinery')) extras.push(preBtn('trough', S.pf ? 'Joinery: build a trough' : 'Joinery: I built a trough'));
+      if (S.pf && E.owns(S, 'player', 'tradingStation')) extras.push(preBtn('trade', 'Trading Station: trade for an animal'));
       main = `<h3>Round ${S.round}: home and breeding phase</h3>
-        <p>Workers return home. Breed your own animals: each type with 2 or more animals gets 1 newborn, and you must have room for it.</p>
+        <p>${S.pf ? 'Workers return home. Press the button to breed your animals and the Automa\'s. Each type with 2 or more animals gets 1 newborn if your farm has room for it.' : 'Workers return home. Breed your own animals: each type with 2 or more animals gets 1 newborn, and you must have room for it.'}</p>
         ${extras.length ? `<p class="small">Your before-breeding buildings: ${extras.join(' ')}</p>` : ''}`;
-      actions = '<button id="btnBreed" class="btn btn-primary btn-big">Resolve Automa breeding</button>';
+      actions = `<button id="btnBreed" class="btn btn-primary btn-big">${S.pf ? 'Resolve breeding' : 'Resolve Automa breeding'}</button>`;
     } else if (S.phase === 'roundEnd') {
       const b = S.lastBreeding;
-      main = `<h3>End of round ${S.round}</h3><p>${b ? esc(b.msgs.map((m) => 'Automa ' + m).join(' ')) : ''}</p>`;
+      const mine = b && b.playerBorn ? ` You: ${b.playerBorn.length ? 'gain 1 ' + b.playerBorn.join(', 1 ') : 'no newborns'}.` : '';
+      main = `<h3>End of round ${S.round}</h3><p>${b ? esc(b.msgs.map((m) => 'Automa ' + m).join(' ') + mine) : ''}</p>`;
       actions = `<button id="btnNextRound" class="btn btn-primary btn-big">Start round ${S.round + 1}</button>`;
     } else if (S.phase === 'gameover') {
-      const res = S.playerScore != null ? E.result(S, S.playerScore) : null;
+      const res = finalPlayerScore() != null ? E.result(S, finalPlayerScore()) : null;
       main = `<h3>Game over</h3><p>The Automa scores <strong>${fmt(E.automaScore(S).total)}</strong> points.${res ? ' ' + esc(res.text) : ' Enter your score to see who won.'}</p>`;
       actions = '<button id="btnFinal" class="btn btn-primary btn-big">Final scoring</button>';
     }
@@ -421,10 +434,220 @@
   }
 
   // ------------------------------------------------------------------
+  // Player farm record
+  // ------------------------------------------------------------------
+  const farmEditOn = () => !!(S.pf && $('toggleFarmEdit').checked);
+  const PASTURE_TINTS = ['#8fbf55', '#9cc767', '#86b84c', '#a3cc70', '#7fb247', '#96c35e'];
+
+  function capLabel(u) {
+    if (!u) return '';
+    if (u.mode === 'each') return `${u.caps[0]} of each`;
+    if (u.mode === 'hayrick') return `${u.big}, or ${u.small}+${u.small}`;
+    const types = E.ANIMALS.filter((t, i) => u.caps[i] > 0);
+    if (!types.length) return '';
+    if (types.length === 4) return `holds ${u.caps[0]}`;
+    return types.map((t) => `${u.caps[E.ANIMALS.indexOf(t)]} ${t}`).join(' / ');
+  }
+
+  function pfTileHtml(b, pts, capTxt) {
+    if (!b) return '';
+    const name = b.kind === 'stall' ? 'Stall' : b.kind === 'stable' ? 'Stable' : (b.id === 'cottage' ? 'Cottage' : E.bname(b.id));
+    const ic = b.kind === 'stall' ? 'stall' : b.kind === 'stable' ? 'stable' : 'building';
+    const kind = b.kind === 'special' ? 'special' : b.kind;
+    return `<div class="tile ${kind}" title="${esc(name)}">${icon(ic)}<span class="tname">${esc(name)}</span><span class="pts">${fmt(pts)} ${pts === 1 ? 'pt' : 'pts'}${capTxt ? ' · ' + esc(capTxt) : ''}</span></div>`;
+  }
+
+  function taskPrompt() {
+    const info = E.taskInfo(S);
+    const opts = info.options.map((o) => `<button class="btn btn-small ${o.active ? 'btn-primary' : ''}" data-pick="${esc(o.value)}">${esc(o.label)}</button>`).join(' ');
+    const main = `<h3>Your farm: ${esc(info.title)}</h3><p>${esc(info.text)}</p>${opts ? `<div class="task-options">${opts}</div>` : ''}
+      ${S.pf.tasks.length > 1 ? `<p class="small muted">Next: ${esc(S.pf.tasks.slice(1).map((t) => t.label).join(' · '))}</p>` : ''}`;
+    const actions = `<button id="btnTaskDone" class="btn btn-primary btn-big" ${info.canDone ? '' : 'disabled'} title="${esc(info.canDone ? '' : info.blocker)}">${esc(info.doneLabel)}</button>`;
+    return { main, actions };
+  }
+
+  function bindTaskPrompt(p) {
+    p.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => commit(() => E.pfPick(S, b.dataset.pick))));
+    const d = $('btnTaskDone');
+    if (d) d.addEventListener('click', () => commit(() => E.pfDone(S)));
+  }
+
+  function farmGridHtml(sc) {
+    const pf = S.pf; const an = sc.an; const W = pf.grid[0].length;
+    const task = pf.tasks[0]; const edit = farmEditOn();
+    const spots = task ? E.taskSpots(S, task) : [];
+    const isSpot = (r, c) => spots.some((p) => p.r === r && p.c === c);
+    const placedHere = (r, c) => task && task.placed.some((p) => p.r === r && p.c === c && !p.kind);
+    const placedEdge = (k, r, c) => task && task.kind === 'borders' && task.placed.some((p) => p.kind === k && p.r === r && p.c === c);
+    const cellTask = task && ['troughs', 'stall', 'stables', 'building'].includes(task.kind);
+    const edgeTask = task && task.kind === 'borders';
+    const pts = {}; sc.buildingList.forEach((x) => { pts[`${x.r},${x.c}`] = x.points; });
+    let h = '';
+    const edgeEl = (k, r, c, row, col) => {
+      const on = (k === 'h' ? pf.h : pf.v)[r][c];
+      const wall = !on && E.edgeClosed(pf, k, r, c);
+      const fresh = placedEdge(k, r, c);
+      const click = edit || (edgeTask && (!wall || fresh));
+      const cls = ['edge', k === 'h' ? 'edge-h' : 'edge-v', on ? 'on' : '', wall ? 'wall' : '', fresh ? 'fresh' : '', click ? 'clickable' : ''].join(' ');
+      return `<div class="${cls}" style="grid-row:${row};grid-column:${col}" ${click ? `data-edge="${k},${r},${c}" role="button" tabindex="0"` : ''} title="${on ? 'Border' : wall ? 'Building wall' : 'No border'}"></div>`;
+    };
+    for (let r = 0; r <= 3; r++) {
+      for (let c = 0; c <= W; c++) h += `<div class="post" style="grid-row:${2 * r + 1};grid-column:${2 * c + 1}"></div>`;
+      for (let c = 0; c < W; c++) h += edgeEl('h', r, c, 2 * r + 1, 2 * c + 2);
+    }
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c <= W; c++) h += edgeEl('v', r, c, 2 * r + 2, 2 * c + 1);
+      for (let c = 0; c < W; c++) {
+        const cell = pf.grid[r][c];
+        const pi = an.pastureOf[r][c];
+        const ui = an.unitOf[r][c]; const u = ui >= 0 ? an.units[ui] : null;
+        const first = u && u.cells[0][0] === r && u.cells[0][1] === c;
+        const target = cellTask && isSpot(r, c);
+        const fresh = placedHere(r, c);
+        const click = edit || (cellTask && (target || fresh));
+        const cls = ['farm-cell', 'pcell', pf.cols[c] === 'exp' ? 'exp' : '', pi >= 0 ? 'pasture' : '', !an.used[r][c] ? 'unused' : '', target ? 'target' : '', fresh ? 'fresh' : '', click ? 'clickable' : ''].join(' ');
+        const style = `grid-row:${2 * r + 2};grid-column:${2 * c + 2};${pi >= 0 ? `background:${PASTURE_TINTS[pi % PASTURE_TINTS.length]}` : ''}`;
+        const cap = first && u && !cell.b ? `<span class="cap-badge" title="${esc(u.label)}">${esc(u.kind === 'pasture' ? 'Pasture: ' + u.caps[0] : capLabel(u))}</span>` : '';
+        h += `<div class="${cls}" style="${style}" ${click ? `data-cell="${r},${c}" role="button" tabindex="0"` : ''}>
+          ${pfTileHtml(cell.b, pts[`${r},${c}`], u && cell.b ? capLabel(u) : '')}${cell.t ? icon('trough', 'trough') : ''}${cap}</div>`;
+      }
+    }
+    return `<div class="pfarm-wrap"><div class="side-label">Forest side</div><div class="col-labels" style="grid-template-columns:repeat(${W}, 14px 74px) 14px">${pf.cols.map((k, i) => `<span style="grid-column:${2 * i + 2}" class="col-label">${k === 'exp' ? 'Expansion' : 'Farm board'}</span>`).join('')}</div>
+      <div class="pfarm" style="grid-template-columns:repeat(${W}, 14px 74px) 14px">${h}</div><div class="side-label">Road side</div></div>`;
+  }
+
+  function renderPlayerFarm() {
+    const el = $('playerFarm');
+    $('farmEditLabel').classList.toggle('hidden', !S.pf);
+    if (!S.pf) {
+      el.innerHTML = `<p class="muted">Your farm is not recorded in this game. Play it on the table and enter your score at the end, or start recording it now.</p>
+        <button class="btn" id="btnStartFarm">Start recording my farm</button>`;
+      $('btnStartFarm').addEventListener('click', () => { $('toggleFarmEdit').checked = true; commit(() => E.startFarmRecord(S)); });
+      return;
+    }
+    const pf = S.pf; const sc = E.pfScore(S); const edit = farmEditOn();
+    const task = pf.tasks[0];
+    const animalAdj = edit || (task && (task.kind === 'release' || task.kind === 'adjust'));
+    const adj = (path) => (edit ? `<span class="adj"><button data-padj="${path}" data-d="-1" title="Remove 1">−</button><button data-padj="${path}" data-d="1" title="Add 1">+</button></span>` : '');
+    const aadj = (t) => (animalAdj ? `<span class="adj"><button data-anim="${t}" data-d="-1" title="Return 1">−</button><button data-anim="${t}" data-d="1" title="Add 1">+</button></span>` : '');
+    const stat = (k, val, extra, sub) => `<span class="stat" title="${k}">${icon(k)}${val}${sub ? `<span class="sub">${sub}</span>` : ''}${extra}</span>`;
+    const fit = sc.fit;
+    const fitText = fit.fits
+      ? `Your farm can hold all ${fit.total} of your animals.${fit.penned ? ` ${fit.penned.n} ${fit.penned.type} must stay in the Pen and do not score.` : ''}`
+      : `Your farm can hold ${fit.housed} of your ${fit.total} animals. Return ${fit.over} or build more room.`;
+    const ab = [];
+    const busy = pf.tasks.length > 0;
+    const abBtn = (id, label) => `<button class="btn btn-small" data-ability="${id}" ${busy ? 'disabled' : ''}>${esc(label)}</button>`;
+    if (E.owns(S, 'player', 'cattleMarket')) ab.push(abBtn('cattleMarket', 'Cattle Market: 1 reed → 1 animal'));
+    if (E.owns(S, 'player', 'animalTrader')) ab.push(abBtn('animalTrader', 'Animal Trader: trade animals'));
+    if (E.owns(S, 'player', 'buildingFirm')) ab.push(abBtn('buildingFirm', 'Building Firm: trough → stall (2 stone)'));
+    if (E.owns(S, 'player', 'assemblyHall')) ab.push(abBtn('assemblyHall', 'Assembly Hall: give 1 border, build 1'));
+    if (E.owns(S, 'player', 'carpenter')) ab.push('<span class="small muted">Carpenter: use Edit farm to move stalls and troughs.</span>');
+    const expCtl = edit ? `<div class="exp-ctl small">Expansions:
+        <button class="btn btn-small" data-exp="left,1">Add on left</button><button class="btn btn-small" data-exp="right,1">Add on right</button>
+        <button class="btn btn-small" data-exp="left,0">Remove left</button><button class="btn btn-small" data-exp="right,0">Remove right</button></div>` : '';
+    el.innerHTML = `
+      <div class="automa-top">
+        <div class="stat-group"><h3>Supply</h3><div class="stats">
+          ${stat('wood', pf.res.wood, adj('pf.res.wood'))}
+          ${stat('stone', pf.res.stone, adj('pf.res.stone'))}
+          ${stat('reed', pf.res.reed, adj('pf.res.reed'))}
+          ${stat('border', pf.borders, adj('pf.borders'), 'unbuilt')}
+          ${S.startToken === 'player' ? `<span class="stat" title="Start player marker">${icon('start')}</span>` : ''}
+          ${E.owns(S, 'player', 'stoneCarver') ? `<span class="stat">Stone Carver: ${pf.stoneCarver}${adj('pf.stoneCarver')}</span>` : ''}
+        </div></div>
+        <div class="stat-group"><h3>Animals <span class="muted small">(bonus)</span></h3><div class="stats">
+          ${E.ANIMALS.map((t) => stat(t, pf.animals[t], aadj(t), `(${sc.perType[t].bonus > 0 ? '+' : ''}${sc.perType[t].bonus})`)).join('')}
+        </div></div>
+      </div>
+      <p class="fit ${fit.fits ? 'ok' : 'over'}">${esc(fitText)}</p>
+      ${ab.length ? `<div class="abilities">${ab.join(' ')}</div>` : ''}
+      ${farmGridHtml(sc)}
+      ${expCtl}
+      <p class="farm-legend">${edit ? 'Edit farm is on: tap an edge to add or remove a border, or tap a space to change its trough or building. Changes here cost nothing.' : 'Yellow edges are borders; brown edges are building walls. Lighter green areas are fully enclosed pastures.'}
+        Built borders: ${E.pfBordersBuilt(pf)}.${pf.flags.barnPending ? ' Barn: your next stall becomes a stable.' : ''}${pf.flags.cluster ? ' Cottage Extension: new buildings must touch an existing building.' : ''}</p>
+      <table class="score-table">
+        <tr><td>Animals${fit.penned ? ` (${fit.penned.n} in the Pen do not score)` : ''}</td><td>${fmt(sc.animals)}</td></tr>
+        <tr><td>Animal bonus</td><td>${fmt(sc.bonus)}</td></tr>
+        <tr><td>Buildings</td><td>${fmt(sc.buildings)}</td></tr>
+        <tr><td>Expansions: ${sc.expansionsUsed} of ${sc.expansionsTotal} fully used, 4 points each</td><td>${fmt(sc.expansions)}</td></tr>
+        <tr class="total"><td>Your score now</td><td>${fmt(sc.total)}</td></tr>
+      </table>`;
+    el.querySelectorAll('[data-padj]').forEach((b) => b.addEventListener('click', () => commit(() => E.adjust(S, b.dataset.padj, +b.dataset.d))));
+    el.querySelectorAll('[data-anim]').forEach((b) => b.addEventListener('click', () => commit(() => E.pfAnimal(S, b.dataset.anim, +b.dataset.d))));
+    el.querySelectorAll('[data-exp]').forEach((b) => b.addEventListener('click', () => {
+      const [side, add] = b.dataset.exp.split(',');
+      commit(() => E.pfEditExpansion(S, side, add === '1'));
+    }));
+    el.querySelectorAll('[data-ability]').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.ability === 'animalTrader') return traderDialog();
+      commit(() => E.pfAbility(S, b.dataset.ability));
+    }));
+    const act = (node, fn) => {
+      node.addEventListener('click', fn);
+      node.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } });
+    };
+    el.querySelectorAll('[data-edge]').forEach((n) => act(n, () => {
+      const [k, r, c] = n.dataset.edge.split(',');
+      if (farmEditOn()) commit(() => E.pfEditEdge(S, k, +r, +c));
+      else commit(() => E.pfEdge(S, k, +r, +c));
+    }));
+    el.querySelectorAll('[data-cell]').forEach((n) => act(n, () => {
+      const [r, c] = n.dataset.cell.split(',').map(Number);
+      if (farmEditOn()) editCellDialog(r, c);
+      else commit(() => E.pfCell(S, r, c));
+    }));
+  }
+
+  function editCellDialog(r, c) {
+    const cell = S.pf.grid[r][c];
+    const cur = cell.b ? (cell.b.kind === 'special' ? cell.b.id : cell.b.kind) : '';
+    const specials = BLD.list.filter((b) => S.buildings[b.id].inPlay && S.buildings[b.id].owner !== 'automa');
+    const opt = (v, label) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${esc(label)}</option>`;
+    openDialog(`<h2>Edit farm space</h2>
+      <p class="small muted">Row ${r + 1}, column ${c + 1}. Changes here do not cost resources. Stall tiles and troughs move between your farm and the shared supply.</p>
+      <label class="check"><input type="checkbox" id="dlgTrough" ${cell.t ? 'checked' : ''}> Feeding trough on this space</label>
+      <label class="field">Building
+        <select id="dlgBuilding" class="input">
+          ${opt('', 'None')}${opt('cottage', 'Cottage')}${opt('stall', 'Stall')}${opt('stable', 'Stable')}
+          ${specials.map((b) => opt(b.id, b.name + (S.buildings[b.id].owner === 'player' ? ' (yours)' : ''))).join('')}
+        </select></label>
+      <div class="dlg-actions"><button class="btn" data-x="cancel">Cancel</button><button class="btn btn-primary" data-x="ok">Save</button></div>`,
+    (root) => {
+      root.querySelector('[data-x=cancel]').addEventListener('click', closeDialog);
+      root.querySelector('[data-x=ok]').addEventListener('click', () => {
+        const change = { trough: $('dlgTrough').checked, building: $('dlgBuilding').value || null };
+        closeDialog();
+        commit(() => E.pfEditCell(S, r, c, change));
+      });
+    });
+  }
+
+  function traderDialog() {
+    const sel = (id, def) => `<select id="${id}" class="input">${E.ANIMALS.map((t) => `<option value="${t}" ${t === def ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    openDialog(`<h2>Animal Trader</h2>
+      <p>Give 1 animal each of two different types and get 1 animal of a third type.</p>
+      <div class="score-opts">
+        <label class="field">Give ${sel('dlgT1', 'sheep')}</label>
+        <label class="field">and ${sel('dlgT2', 'pig')}</label>
+        <label class="field">Get ${sel('dlgT3', 'cow')}</label>
+      </div>
+      <div class="dlg-actions"><button class="btn" data-x="cancel">Cancel</button><button class="btn btn-primary" data-x="ok">Trade</button></div>`,
+    (root) => {
+      root.querySelector('[data-x=cancel]').addEventListener('click', closeDialog);
+      root.querySelector('[data-x=ok]').addEventListener('click', () => {
+        const v = ['dlgT1', 'dlgT2', 'dlgT3'].map((id) => $(id).value);
+        closeDialog();
+        commit(() => E.pfAbility(S, 'animalTrader', v));
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------
   // Automa turns
   // ------------------------------------------------------------------
   function automaToAct() {
-    return S && ((S.phase === 'work' && S.turn.current === 'automa') || (S.phase === 'extra' && S.extraQueue[0] === 'automa'));
+    return S && !E.pfBusy(S) && ((S.phase === 'work' && S.turn.current === 'automa') || (S.phase === 'extra' && S.extraQueue[0] === 'automa'));
   }
 
   function scheduleAuto() {
@@ -464,6 +687,17 @@
 
   function onSpaceClick(id) {
     if (!E.playerCanTake(S, id)) return;
+    if (S.pf) {
+      const pf = S.pf; let why = '';
+      if (id === 'stall' && (pf.res.stone < 3 || pf.res.reed < 1)) why = 'You do not have 3 stone and 1 reed for a stall.';
+      else if (id === 'stall' && S.supply.stallTiles <= 0) why = 'No stall tiles are left in the supply.';
+      else if (id === 'fences' && (pf.res.wood < 1 || pf.borders < 1)) why = 'You need 1 wood and 1 border for each fence.';
+      else if (id === 'walls' && pf.borders < 1) why = 'You have no borders in your supply.';
+      else if (id === 'stables' && !pf.grid.flat().some((c) => c.b && c.b.kind === 'stall')) why = 'You have no stall to upgrade.';
+      else if (id === 'troughs' && S.supply.troughs <= 0) why = 'No feeding troughs are left in the supply.';
+      if (why && !confirm(`${why} Take the space anyway?`)) return;
+      if (id === 'troughs' || id === 'stall') return take(id);
+    }
     if (id === 'troughs') return troughDialog();
     if (id === 'special1' || id === 'special2') return buildingDialog(id);
     if (id === 'stall' && S.supply.stallTiles <= 0) {
@@ -494,7 +728,56 @@
     return BLD.list.filter((b) => S.buildings[b.id].inPlay && !S.buildings[b.id].owner);
   }
 
+  function buildingDialogFarm(spaceId) {
+    const avail = availableBuildings();
+    let chosen = null; let payIdx = 0; let second = null;
+    const draw = () => {
+      const extra = [];
+      const pays = chosen ? E.pfPayOptions(S, chosen) : [];
+      if (pays.length > 1) {
+        extra.push(`<div class="field">Pay with ${pays.map((c, i) => `<label class="radio"><input type="radio" name="dlgPay" value="${i}" ${i === payIdx ? 'checked' : ''}> ${esc(E.costText(c))}</label>`).join('')}</div>`);
+      }
+      if (chosen === 'conservatory') {
+        const rest = avail.filter((b) => b.id !== 'conservatory' && E.pfBuildable(S, b.id, { adjacentLater: true }).ok);
+        extra.push(`<label class="field">Second building next to the Conservatory (optional; you pay its cost too)
+          <select id="dlgSecond" class="input"><option value="">None</option>${rest.map((b) => `<option value="${b.id}" ${second === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>`);
+      }
+      const cards = avail.map((b) => {
+        const chk = E.pfBuildable(S, b.id);
+        let html = buildingCard(b, { pickable: chk.ok });
+        if (chosen === b.id) html = html.replace('class="bld ', 'class="bld selected ');
+        if (!chk.ok) html = html.replace('class="bld ', 'class="bld unavailable ').replace('<div class="bld-foot">', `<div class="bld-why">${esc(chk.reason)}</div><div class="bld-foot">`);
+        return html;
+      }).join('');
+      openDialog(`<h2>Which special building did you build?</h2>
+        <p class="small muted">Tap a building. The app takes its cost from your supply. Then tap the farm space where you placed it.</p>
+        <div class="bld-list">${cards || '<p>No special buildings are available.</p>'}</div>
+        ${extra.join('')}
+        <div class="dlg-actions">
+          <button class="btn" data-x="cancel">Cancel</button>
+          <button class="btn" data-x="none" title="Take the space without recording a building">Take space without recording</button>
+          <button class="btn btn-primary" data-x="ok" ${chosen ? '' : 'disabled'}>Build ${chosen ? esc(E.bname(chosen)) : ''}</button>
+        </div>`,
+      (root) => {
+        root.querySelectorAll('.bld.pickable').forEach((el) => el.addEventListener('click', () => { chosen = el.dataset.bld; payIdx = 0; draw(); }));
+        root.querySelectorAll('input[name=dlgPay]').forEach((el) => el.addEventListener('change', () => { payIdx = +el.value; }));
+        root.querySelector('[data-x=cancel]').addEventListener('click', closeDialog);
+        root.querySelector('[data-x=none]').addEventListener('click', () => take(spaceId, {}));
+        const sec = root.querySelector('#dlgSecond');
+        if (sec) sec.addEventListener('change', () => { second = sec.value || null; });
+        root.querySelector('[data-x=ok]').addEventListener('click', () => {
+          if (!chosen) return;
+          const d = { building: chosen, pay: E.pfPayOptions(S, chosen)[payIdx] };
+          if (sec && sec.value) d.second = sec.value;
+          take(spaceId, d);
+        });
+      });
+    };
+    draw();
+  }
+
   function buildingDialog(spaceId) {
+    if (S.pf) return buildingDialogFarm(spaceId);
     const avail = availableBuildings();
     let chosen = null; let second = null;
     const draw = () => {
@@ -539,10 +822,32 @@
     draw();
   }
 
+  function finalPlayerScore() {
+    if (S.playerScore != null) return S.playerScore;
+    return S.pf ? E.pfScore(S).total : null;
+  }
+
   function showFinal() {
     const sc = E.automaScore(S);
     const draw = () => {
-      const res = S.playerScore != null ? E.result(S, S.playerScore) : null;
+      const fs = finalPlayerScore();
+      const res = fs != null ? E.result(S, fs) : null;
+      let mine = `<p class="small">Score your farm with the score pad: animals, animal bonus, fully used expansions (4 each) and buildings.</p>
+            <label class="field">Your final score <input id="dlgScore" type="number" step="0.5" class="input" value="${S.playerScore != null ? S.playerScore : ''}"></label>
+            <button class="btn btn-primary" data-x="calc">Compare</button>`;
+      if (S.pf) {
+        const ps = E.pfScore(S);
+        mine = `<table class="score-table">
+              ${E.ANIMALS.map((t) => `<tr><td>${icon(t)} ${t} (${ps.perType[t].count}${ps.perType[t].scored !== ps.perType[t].count ? `, ${ps.perType[t].scored} scored` : ''})</td><td>${ps.perType[t].scored}</td></tr>`).join('')}
+              <tr><td>Animal bonus</td><td>${fmt(ps.bonus)}</td></tr>
+              <tr><td>Buildings</td><td>${fmt(ps.buildings)}</td></tr>
+              <tr><td>Fully used expansions (${ps.expansionsUsed})</td><td>${fmt(ps.expansions)}</td></tr>
+              <tr class="total"><td>Total from your recorded farm</td><td>${fmt(ps.total)}</td></tr>
+            </table>
+            ${ps.fit.fits ? '' : `<p class="small warn">Your recorded farm cannot hold all your animals. Check the farm before you compare scores.</p>`}
+            <label class="field">Different score from your score pad (optional) <input id="dlgScore" type="number" step="0.5" class="input" value="${S.playerScore != null ? S.playerScore : ''}"></label>
+            <div class="dlg-row"><button class="btn" data-x="calc">Use this score</button>${S.playerScore != null ? '<button class="btn" data-x="clear">Use the recorded farm</button>' : ''}</div>`;
+      }
       openDialog(`<h2>Final scoring</h2>
         <div class="gameover-score">
           <div>
@@ -560,9 +865,7 @@
           </div>
           <div>
             <h3>You</h3>
-            <p class="small">Score your farm with the score pad: animals, animal bonus, fully used expansions (4 each) and buildings.</p>
-            <label class="field">Your final score <input id="dlgScore" type="number" step="0.5" class="input" value="${S.playerScore != null ? S.playerScore : ''}"></label>
-            <button class="btn btn-primary" data-x="calc">Compare</button>
+            ${mine}
           </div>
         </div>
         ${res ? `<div class="result-banner">${esc(res.text)}</div>` : ''}
@@ -573,6 +876,8 @@
           if (!Number.isFinite(v)) return;
           S.playerScore = v; save(); render(); draw();
         });
+        const clr = root.querySelector('[data-x=clear]');
+        if (clr) clr.addEventListener('click', () => { S.playerScore = null; save(); render(); draw(); });
         root.querySelector('[data-x=close]').addEventListener('click', closeDialog);
         root.querySelector('[data-x=new]').addEventListener('click', () => { closeDialog(); showSetup(); });
       });
@@ -606,6 +911,14 @@
         <li>Special building effects trigger for the Automa as the EDPS building notes describe. One example: the Cattle Market always turns reed into animals.</li>
         <li>Scoring: animals, animal bonus and buildings as normal, plus 4 per expansion, 1 per trough and ½ per built border. You can change these values at setup.</li>
       </ul>
+      <h3>Recording your farm</h3>
+      <p>If you turn on <em>Record my farm</em> at setup (or press <em>Start recording my farm</em>), the app keeps your supply, animals and farm. When you tap an action space, the app adds the goods to your supply. For borders, troughs, stalls, stables, expansions and buildings, it then asks you to tap where you placed them on the farm shown in the app, and it takes the cost from your supply. Play continues when you press <em>Done</em>.</p>
+      <ul>
+        <li>The app checks that your animals fit: 2 per pasture space, 1 in the Cottage, 3 per stall, 5 per stable, building capacities from the tiles, and ×2 for each feeding trough. An unenclosed trough holds 1 animal. If animals do not fit, it asks you to return some.</li>
+        <li>At breeding, the app adds each newborn your farm has room for.</li>
+        <li>Your score updates live: animals, animal bonus, buildings and 4 points per fully used expansion.</li>
+        <li><em>Edit farm</em> lets you change anything directly, at no cost, to match the table.</li>
+      </ul>
       <h3>Shared supply</h3>
       <p>Stall tiles, feeding troughs, farm expansions and special buildings are shared. The app updates them when you tap Stall, Feeding Troughs, Expand or Special Building. If something else changes them (for example your Farm Well or Building Firm), correct the count with + / −. Use <em>Undo</em> (Ctrl+Z) for mistakes.</p>
       <p>Winner: the higher score. In a tie, the player who was not start player in round 1 wins.</p>
@@ -630,6 +943,7 @@
     showSetup();
   });
   $('toggleEdit').addEventListener('change', renderAutoma);
+  $('toggleFarmEdit').addEventListener('change', () => { if (S) renderPlayerFarm(); });
   dlg.addEventListener('click', (e) => { if (e.target === dlg) closeDialog(); });
   document.addEventListener('keydown', (e) => {
     if (dlg.open || !S || $('gameScreen').classList.contains('hidden')) return;

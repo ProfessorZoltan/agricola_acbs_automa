@@ -113,8 +113,9 @@
   function simClone(s) {
     const log = s.log; const last = s.lastAutoma;
     s.log = []; s.lastAutoma = null;
+    const pf = s.pf; s.pf = null;
     const c = JSON.parse(JSON.stringify(s));
-    s.log = log; s.lastAutoma = last;
+    s.log = log; s.lastAutoma = last; s.pf = pf;
     return c;
   }
 
@@ -184,8 +185,9 @@
 
   // Candidate positions for a building, in reading order (top-left to
   // bottom-right across the board and any expansions to its right).
-  function freeSpots(s, place, opts) {
-    const a = s.automa; const W = width(a); const out = [];
+  function freeSpots(s, place, opts) { return spotsOn(s.automa, place, opts); }
+  function spotsOn(a, place, opts) {
+    const W = width(a); const out = [];
     const adjTo = opts && opts.adjTo;
     for (let r = 0; r < 3; r++) {
       for (let c = 0; c < W; c++) {
@@ -224,8 +226,8 @@
     return 3 + (n - t[2]);
   }
 
-  function buildingPoints(s, b, r, c) {
-    const a = s.automa;
+  function buildingPoints(s, b, r, c, farm) {
+    const a = farm || s.automa;
     if (b.kind === 'stall') return 1;
     if (b.kind === 'stable') return 4;
     const adj = () => neighbors(a, r, c).filter((n) => n.cell.b).length;
@@ -342,6 +344,7 @@
         mode,
         playerColor: settings.playerColor || 'blue',
         autoPlay: !!settings.autoPlay,
+        recordFarm: !!settings.recordFarm,
         scoring: Object.assign({}, DEFAULT_SCORING, settings.scoring || {}),
       },
       round: 1,
@@ -364,6 +367,7 @@
         flags: { barnPending: false, cluster: false },
         stoneCarver: 0,
       },
+      pf: settings.recordFarm ? newPlayerFarm() : null,
       bordersGivenToPlayer: 0,
       timberShopDone: false,
       extraQueue: [],
@@ -408,7 +412,10 @@
         if (placeTroughs(s, 1)) note(ctx, 'Farm Well: places 1 free feeding trough.');
         flush(s, ctx, 'automa');
       }
-      if (owns(s, 'player', 'farmWell')) {
+      if (owns(s, 'player', 'farmWell') && s.pf) {
+        if (s.supply.troughs > 0) pushTask(s, troughsTask('Farm Well: place 1 free feeding trough', 1, null, 1));
+        else log(s, 'player', 'Farm Well: no feeding troughs left in the supply.');
+      } else if (owns(s, 'player', 'farmWell')) {
         if (s.supply.troughs > 0) {
           s.supply.troughs--;
           log(s, 'player', 'Farm Well: place 1 free feeding trough on your farm (taken from the supply).');
@@ -738,6 +745,7 @@
     if (owns(s, 'automa', 'assemblyHall')) {
       while (a.borders >= 2 && edgeFree(a) > 0) {
         a.borders--; s.bordersGivenToPlayer++;
+        if (s.pf) pfGainBorders(s, 1, null);
         note(ctx, 'Assembly Hall: gives YOU 1 border (add it to your supply).');
         buildBordersFree(s, ctx, 1, 'Assembly Hall');
       }
@@ -896,6 +904,7 @@
   function automaTurn(s, rng, opts) {
     rng = rng || Math.random;
     const extra = !!(opts && opts.extra);
+    if (pfBusy(s)) throw new Error('Finish the step on your farm first.');
     if (!extra && !(s.phase === 'work' && s.turn.current === 'automa')) throw new Error('Not the Automa\'s turn');
     if (extra && !(s.phase === 'extra' && s.extraQueue[0] === 'automa')) throw new Error('No Automa extra action pending');
     const ctx = mkCtx(rng, false);
@@ -951,7 +960,9 @@
     if (!TOP_FOUR.every((id) => s.spaces[id].occupant)) return;
     s.timberShopDone = true;
     if (owns(s, 'automa', 'timberShop')) { s.automa.res.wood += 3; log(s, 'automa', 'Timber Shop: gains 3 wood.'); }
-    if (owns(s, 'player', 'timberShop')) log(s, 'player', 'Timber Shop: take 3 wood from the general supply.');
+    if (owns(s, 'player', 'timberShop')) {
+      if (s.pf) { s.pf.res.wood += 3; log(s, 'player', 'Timber Shop: you gain 3 wood.'); } else log(s, 'player', 'Timber Shop: take 3 wood from the general supply.');
+    }
   }
 
   // ------------------------------------------------------------------
@@ -986,7 +997,7 @@
   // ------------------------------------------------------------------
   function playerCanTake(s, id) {
     const playerTurn = (s.phase === 'work' && s.turn.current === 'player') || (s.phase === 'extra' && s.extraQueue[0] === 'player');
-    if (!playerTurn) return false;
+    if (!playerTurn || pfBusy(s)) return false;
     if (id === 'special1' || id === 'special2') return !s.spaces[id].occupant;
     return !isOccupied(s, id);
   }
@@ -997,7 +1008,12 @@
     const extra = s.phase === 'extra';
     const slot = id === 'special' ? freeSpecialSlot(s) : id;
     const sp = s.spaces[slot];
+    if (s.pf && details.building) {
+      const chk = pfBuildable(s, details.building);
+      if (!chk.ok) throw new Error(`${bname(details.building)}: ${chk.reason}`);
+    }
     sp.occupant = 'player'; sp.extra = extra;
+    if (s.pf) { pfTakeSpace(s, slot, sp, details, extra); return; }
     const g = sp.goods;
     const msgs = [];
     switch (slot) {
@@ -1040,6 +1056,60 @@
     else { s.turn.placed.player++; nextTurn(s); }
   }
 
+  function pfTakeSpace(s, slot, sp, details, extra) {
+    const pf = s.pf; const g = sp.goods; const msgs = [];
+    const takeGoods = () => {
+      RES.forEach((k) => { if (g[k]) pf.res[k] += g[k]; });
+      ANIMALS.forEach((k) => { if (g[k]) pf.animals[k] += g[k]; });
+      sp.goods = {};
+    };
+    switch (slot) {
+      case 'sp':
+        msgs.push(`take ${plural(g.wood || 0, 'wood')} and the start player marker (from next round).`);
+        s.startToken = 'player'; takeGoods(); break;
+      case 'wood3': case 'stone1': case 'stone2': msgs.push(`take ${goodsText(g)}.`); takeGoods(); break;
+      case 'bres':
+        pf.res.wood++; pf.res.stone++; pf.res.reed++;
+        msgs.push('take 1 wood, 1 stone and 1 reed.');
+        if (owns(s, 'player', 'homeDepot') && (s.spaces.wood3.goods.wood || 0) > 0) {
+          s.spaces.wood3.goods.wood--; pf.res.wood++; msgs.push('Home Depot: also take 1 wood from the 3 Wood space.');
+        }
+        break;
+      case 'expand': {
+        const n = g.border || 0; sp.goods = {};
+        msgs.push(`take ${plural(n, 'border')}.`);
+        if (s.supply.expansions > 0 && !owns(s, 'player', 'cornerHouse')) pushTask(s, { kind: 'expansion', label: 'Expand: add 1 farm expansion' });
+        else msgs.push(owns(s, 'player', 'cornerHouse') ? 'Corner House: no farm expansion.' : 'No farm expansions are left.');
+        pfGainBorders(s, n, null);
+        break;
+      }
+      case 'stall':
+        msgs.push('build a stall.');
+        pushTask(s, { kind: 'stall', cost: { stone: 3, reed: 1 }, label: 'Stall: build 1 stall' });
+        if (owns(s, 'player', 'workshop')) pushTask(s, bordersTask('Workshop: place up to 2 borders for free', 2, null, 2));
+        break;
+      case 'troughs':
+        msgs.push('place feeding troughs.');
+        pushTask(s, troughsTask('Feeding Troughs: place feeding troughs', 1, pfTroughCost(s), null));
+        break;
+      case 'fences': msgs.push('place borders.'); pushTask(s, bordersTask('Fences: place borders', 0, { wood: 1 }, null)); break;
+      case 'walls': msgs.push('place borders.'); pushTask(s, bordersTask('Walls: place borders', 2, { stone: 2 }, null)); break;
+      case 'stables':
+        msgs.push('upgrade stalls to stables.');
+        pushTask(s, { kind: 'stables', pay: pf.res.wood >= pfStableWood(s) || pf.res.stone < 5 ? 'wood' : 'stone', label: 'Stables: upgrade stalls to stables' });
+        break;
+      case 'special1': case 'special2':
+        if (details.building) pfClaim(s, details.building, details, msgs);
+        else msgs.push('build a special building (not recorded).');
+        break;
+      default: msgs.push(`take ${goodsText(g)}.`); takeGoods();
+    }
+    log(s, 'player', `${extra ? "Steward's Office: " : ''}You take ${SPACE_BY_ID[slot].name}. ${msgs.map(cap).join(' ')}`);
+    timberShopCheck(s);
+    pf.after = extra ? 'extra' : 'turn';
+    afterTasks(s);
+  }
+
   function claimForPlayer(s, id, details, msgs) {
     const st = s.buildings[id];
     if (!st || !st.inPlay || st.owner) throw new Error('That special building is not available');
@@ -1076,6 +1146,18 @@
 
   // Player's before-breeding effects that use the shared supply.
   function playerPreBreeding(s, what) {
+    if (s.pf) {
+      if (s.phase !== 'breeding') throw new Error('Use this before the breeding phase is resolved.');
+      if (pfBusy(s)) throw new Error('Finish the current step on your farm first.');
+      const done = s.pf.preDone || (s.pf.preDone = {});
+      if (done[what] === s.round) throw new Error('You already used that building this round.');
+      if (what === 'stall' && owns(s, 'player', 'homeWorkshop')) pushTask(s, { kind: 'stall', cost: { stone: 3, reed: 1 }, label: 'Home Workshop: you may build 1 stall' });
+      else if (what === 'trough' && owns(s, 'player', 'joinery')) pushTask(s, troughsTask(`Joinery: you may build 1 feeding trough for ${pfSawmill(s) ? 1 : 2} wood`, 0, { wood: pfSawmill(s) ? 1 : 2 }, 1));
+      else if (what === 'trade' && owns(s, 'player', 'tradingStation')) pushTask(s, { kind: 'trade', label: 'Trading Station: trade 2 building resources for 1 animal' });
+      else throw new Error('You do not own that building.');
+      done[what] = s.round;
+      return;
+    }
     if (what === 'stall' && s.supply.stallTiles > 0) { s.supply.stallTiles--; log(s, 'player', 'Home Workshop: you build 1 stall.'); }
     if (what === 'trough' && s.supply.troughs > 0) { s.supply.troughs--; log(s, 'player', 'Joinery: you build 1 feeding trough.'); }
   }
@@ -1118,6 +1200,7 @@
 
   function resolveBreeding(s, rng) {
     if (s.phase !== 'breeding') throw new Error('Not in the breeding phase');
+    if (pfBusy(s)) throw new Error('Finish the step on your farm first.');
     const ctx = mkCtx(rng || Math.random, false);
     const before = Object.assign({}, s.automa.animals);
     automaPreBreeding(s, ctx);
@@ -1134,6 +1217,15 @@
     }
     s.lastBreeding = { round: s.round, before, born, extraBorn, msgs: ctx.msgs.slice() };
     flush(s, ctx, 'automa');
+    if (s.pf) {
+      const pBorn = pfBreed(s, 'Your breeding');
+      if (s.round === ROUNDS && owns(s, 'player', 'breedingStation')) pBorn.push(...pfBreed(s, 'Breeding Station (extra breeding)'));
+      s.lastBreeding.playerBorn = pBorn;
+      if (owns(s, 'player', 'ranch')) {
+        pBorn.filter((t) => t === 'horse').forEach(() => pushTask(s, bordersTask('Ranch: place 1 border for free for the newborn horse', 1, null, 1)));
+      }
+      if (owns(s, 'player', 'stoneCarver') && s.pf.res.stone > 0) pushTask(s, { kind: 'carver', label: 'Stone Carver' });
+    }
     if (s.round >= ROUNDS) {
       s.phase = 'gameover';
       log(s, 'game', `Game over. The Automa scores ${fmt(automaScore(s).total)} points.`);
@@ -1142,6 +1234,7 @@
 
   function nextRound(s) {
     if (s.phase !== 'roundEnd') throw new Error('The round is not over');
+    if (pfBusy(s)) throw new Error('Finish the step on your farm first.');
     s.round++;
     startRound(s);
   }
@@ -1155,6 +1248,762 @@
     if (playerScore < automa) return { winner: 'automa', text: `The Automa wins, ${fmt(automa)} to ${fmt(playerScore)}.` };
     const winner = s.startPlayerRound1 === 'player' ? 'automa' : 'player';
     return { winner, text: `Tie at ${fmt(automa)}. ${winner === 'player' ? 'You win' : 'The Automa wins'} because ${winner === 'player' ? 'you were' : 'it was'} not start player in round 1.` };
+  }
+
+  // ------------------------------------------------------------------
+  // Player farm record (optional, settings.recordFarm)
+  //
+  // The farm is 3 rows high (row 0 borders the forest, row 2 the road).
+  // grid[r][c] = { b, t } as for the Automa.
+  // h[r][c]: border on the horizontal edge above row r (r = 0..3).
+  // v[r][c]: border on the vertical edge left of column c (c = 0..W).
+  // cols[c]: 'base' or 'exp' (farm expansion column).
+  // tasks: placement steps the player must finish before play continues.
+  // ------------------------------------------------------------------
+  // Animal capacity of each building: a number = that many of one type;
+  // an object = only those types. Buildings not listed hold no animals.
+  const HOLD = {
+    cottage: 1, halfTimbered: 2, shelter: 1, openStable: 5, animalTrader: 2, barn: 1, breedingStation: 2,
+    byreDwelling: 4, cattleFarm: { cow: 3 }, cattleMarket: 2, conservatory: { sheep: 1 }, cornerHouse: 3,
+    cottageExtension: 3, countryHouse: 3, cowStall: { cow: 3 }, dairyFarm: { cow: 2 }, estate: { horse: 2 },
+    farmShop: { sheep: 1 }, feedingStation: 1, fenceBuilder: 1, homeDepot: { horse: 1 }, inn: { pig: 2 },
+    largeExtension: 2, logHouse: 4, manor: 2, materialsOutlet: { horse: 1 }, office: { horse: 2 }, pen: 4,
+    pigStall: { pig: 3 }, ranch: { horse: 2 }, reedHut: 3, servantsHut: 1, smallExtension: 2, stewardsOffice: 1,
+    stud: { horse: 2 }, tradingStation: { cow: 1 }, wildBoarPen: { pig: 2 }, woodshop: 2, workshop: 1,
+  };
+  const COTTAGE_IDS = ['cottage', 'halfTimbered', 'byreDwelling', 'logHouse'];
+
+  function newPlayerFarm() {
+    return {
+      res: { wood: 0, stone: 0, reed: 0 },
+      borders: 9,
+      animals: { sheep: 0, pig: 0, cow: 0, horse: 0 },
+      grid: newGrid(),
+      h: [0, 1, 2, 3].map(() => [false, false]),
+      v: [0, 1, 2].map(() => [false, false, false]),
+      cols: ['base', 'base'],
+      expansions: 0,
+      flags: { barnPending: false, cluster: false },
+      stoneCarver: 0,
+      tasks: [],
+      after: null,
+    };
+  }
+
+  const pfBusy = (s) => !!(s.pf && s.pf.tasks.length);
+  const pfBordersBuilt = (pf) => pf.h.flat().filter(Boolean).length + pf.v.flat().filter(Boolean).length;
+  const pfHasB = (pf, r, c) => r >= 0 && r < 3 && c >= 0 && c < width(pf) && !!pf.grid[r][c].b;
+  function edgeClosed(pf, kind, r, c) {
+    if (kind === 'h') return pf.h[r][c] || pfHasB(pf, r - 1, c) || pfHasB(pf, r, c);
+    return pf.v[r][c] || pfHasB(pf, r, c - 1) || pfHasB(pf, r, c);
+  }
+  const pfSawmill = (s) => owns(s, 'player', 'sawmill');
+  const pfTroughCost = (s) => ({ wood: pfSawmill(s) ? 2 : 3 });
+  const pfStableWood = (s) => (pfSawmill(s) ? 4 : 5);
+  function refund(a, c) {
+    if (!c) return;
+    a.res.wood += c.wood || 0; a.res.stone += c.stone || 0; a.res.reed += c.reed || 0;
+  }
+  function animalPoints(counts) {
+    return sum(ANIMALS.map((t) => counts[t] + animalBonus(t, counts[t])));
+  }
+
+  // Pastures, holding units and used spaces.
+  function analyzeFarm(s, pf) {
+    pf = pf || s.pf;
+    const W = width(pf);
+    const pastureOf = [0, 1, 2].map(() => Array(W).fill(-1));
+    const seen = [0, 1, 2].map(() => Array(W).fill(false));
+    const pastures = [];
+    for (let r0 = 0; r0 < 3; r0++) {
+      for (let c0 = 0; c0 < W; c0++) {
+        if (seen[r0][c0] || pf.grid[r0][c0].b) continue;
+        const cells = []; let enclosed = true; const stack = [[r0, c0]]; seen[r0][c0] = true;
+        while (stack.length) {
+          const [r, c] = stack.pop(); cells.push([r, c]);
+          const steps = [
+            ['h', r, c, r - 1, c], ['h', r + 1, c, r + 1, c],
+            ['v', r, c, r, c - 1], ['v', r, c + 1, r, c + 1],
+          ];
+          steps.forEach(([k, er, ec, nr, nc]) => {
+            if (edgeClosed(pf, k, er, ec)) return;
+            if (nr < 0 || nr > 2 || nc < 0 || nc >= W) { enclosed = false; return; }
+            if (!seen[nr][nc]) { seen[nr][nc] = true; stack.push([nr, nc]); }
+          });
+        }
+        if (enclosed) {
+          cells.forEach(([r, c]) => { pastureOf[r][c] = pastures.length; });
+          pastures.push({ cells });
+        }
+      }
+    }
+    const units = []; const unitOf = [0, 1, 2].map(() => Array(W).fill(-1));
+    const feedingStation = owns(s, 'player', 'feedingStation');
+    pastures.forEach((p) => {
+      p.troughs = p.cells.filter(([r, c]) => pf.grid[r][c].t).length;
+      p.cap = 2 * p.cells.length * Math.pow(2, p.troughs) + (feedingStation && !p.troughs ? 1 : 0);
+      p.cells.forEach(([r, c]) => { unitOf[r][c] = units.length; });
+      units.push({ kind: 'pasture', mode: 'one', caps: [p.cap, p.cap, p.cap, p.cap], cells: p.cells, label: `Pasture (${plural(p.cells.length, 'space')})` });
+    });
+    const isUnused = (r, c) => !pf.grid[r][c].b && !pf.grid[r][c].t && pastureOf[r][c] < 0;
+    const adjTo = (r, c, id) => neighbors(pf, r, c).some((n) => n.cell.b && n.cell.b.id === id);
+    const hayrick = owns(s, 'player', 'hayrick');
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < W; c++) {
+        const cell = pf.grid[r][c]; const m = cell.t ? 2 : 1;
+        let u = null;
+        if (cell.b) {
+          const b = cell.b;
+          if (b.kind === 'stall') u = { mode: 'one', caps: [3, 3, 3, 3].map((x) => x * m), label: 'Stall' };
+          else if (b.kind === 'stable') {
+            u = hayrick ? { mode: 'hayrick', big: 5 * m, small: 3 * m, caps: [5, 5, 5, 5].map((x) => x * m), label: 'Stable (Hayrick)' }
+              : { mode: 'one', caps: [5, 5, 5, 5].map((x) => x * m), label: 'Stable' };
+          } else if (b.id === 'rearingStation') u = { mode: 'each', caps: [m, m, m, m], rearing: true, label: bname(b.id) };
+          else {
+            const spec = HOLD[b.id];
+            const caps = typeof spec === 'number' ? [spec, spec, spec, spec] : ANIMALS.map((t) => (spec && spec[t]) || 0);
+            u = { mode: 'one', caps: caps.map((x) => x * m), label: b.id === 'cottage' ? 'Cottage' : bname(b.id), noScore: b.id === 'pen' };
+          }
+        } else if (pastureOf[r][c] < 0 && cell.t) {
+          u = { mode: 'one', caps: [1, 1, 1, 1], label: 'Feeding trough (unenclosed)' };
+        } else if (isUnused(r, c)) {
+          const caps = [0, 0, 0, 0];
+          if (owns(s, 'player', 'dogHouse') && r >= 1) caps[0] = 1;
+          if (owns(s, 'player', 'wildBoarPen') && r === 0) caps[1] = 1;
+          if (owns(s, 'player', 'dairyFarm') && adjTo(r, c, 'dairyFarm')) caps[2] = 2;
+          if (owns(s, 'player', 'stud') && adjTo(r, c, 'stud')) caps[3] = 2;
+          if (caps.some((x) => x > 0)) u = { mode: 'one', caps, label: 'Unused space (building effect)' };
+        }
+        if (u) { u.kind = u.kind || (cell.b ? 'building' : 'space'); u.cells = [[r, c]]; unitOf[r][c] = units.length; units.push(u); }
+      }
+    }
+    const used = [0, 1, 2].map((r) => pf.grid[r].map((cell, c) => !isUnused(r, c)));
+    let expansionsUsed = 0;
+    pf.cols.forEach((k, c) => { if (k === 'exp' && [0, 1, 2].every((r) => used[r][c])) expansionsUsed++; });
+    const unusedCount = used.flat().filter((x) => !x).length;
+    return { W, pastureOf, pastures, units, unitOf, used, unusedCount, expansionsUsed };
+  }
+
+  // Largest number of animals (need = [sheep, pig, cow, horse]) the units can hold.
+  function maxHoused(units, need) {
+    const us = units.filter((u) => u.caps.some((x) => x > 0));
+    const memo = new Map();
+    const f = (i, d) => {
+      const left = d[0] + d[1] + d[2] + d[3];
+      if (i === us.length || !left) return 0;
+      const key = i + ':' + d.join(',');
+      if (memo.has(key)) return memo.get(key);
+      const u = us[i]; let best = -1;
+      const tryD = (nd, placed) => { const v = placed + f(i + 1, nd); if (v > best) best = v; };
+      if (u.mode === 'each') {
+        const nd = d.map((x, t) => x - Math.min(x, u.caps[t]));
+        tryD(nd, left - sum(nd));
+      } else {
+        for (let t = 0; t < 4 && best < left; t++) {
+          if (!d[t] || !u.caps[t]) continue;
+          const k = Math.min(d[t], u.caps[t]); const nd = d.slice(); nd[t] -= k; tryD(nd, k);
+        }
+        if (u.mode === 'hayrick') {
+          for (let a = 0; a < 4 && best < left; a++) {
+            for (let b = a + 1; b < 4 && best < left; b++) {
+              if (!d[a] || !d[b]) continue;
+              const nd = d.slice(); const ka = Math.min(d[a], u.small); const kb = Math.min(d[b], u.small);
+              nd[a] -= ka; nd[b] -= kb; tryD(nd, ka + kb);
+            }
+          }
+        }
+        if (best < 0) best = f(i + 1, d);
+      }
+      memo.set(key, best);
+      return best;
+    };
+    return f(0, need.slice());
+  }
+
+  // Do the animals fit? Also works out which animals must go in the Pen
+  // (they do not score), choosing the fewest points lost.
+  function pfFit(s, counts, opts) {
+    const pf = s.pf; counts = counts || pf.animals; opts = opts || {};
+    const an = opts.an || analyzeFarm(s);
+    let units = an.units;
+    if (opts.breeding) units = units.filter((u) => !u.rearing);
+    const need = ANIMALS.map((t) => counts[t]);
+    const total = sum(need);
+    const housed = maxHoused(units, need);
+    const pen = units.find((u) => u.noScore);
+    let penned = null;
+    if (pen && housed === total) {
+      const scoring = units.filter((u) => !u.noScore);
+      if (maxHoused(scoring, need) < total) {
+        let bestLoss = Infinity;
+        ANIMALS.forEach((t, i) => {
+          for (let k = 1; k <= Math.min(need[i], pen.caps[i]); k++) {
+            const nd = need.slice(); nd[i] -= k;
+            if (maxHoused(scoring, nd) === total - k) {
+              const loss = counts[t] + animalBonus(t, counts[t]) - (counts[t] - k) - animalBonus(t, counts[t] - k);
+              if (loss < bestLoss) { bestLoss = loss; penned = { type: t, n: k }; }
+              break;
+            }
+          }
+        });
+      }
+    }
+    return { total, housed, fits: housed === total, over: total - housed, penned };
+  }
+
+  function pfScore(s) {
+    const pf = s.pf;
+    const an = analyzeFarm(s);
+    const fit = pfFit(s, null, { an });
+    const perType = {}; let animals = 0; let bonus = 0;
+    ANIMALS.forEach((t) => {
+      const count = pf.animals[t];
+      const scored = count - (fit.penned && fit.penned.type === t ? fit.penned.n : 0);
+      const bn = animalBonus(t, scored);
+      perType[t] = { count, scored, bonus: bn };
+      animals += scored; bonus += bn;
+    });
+    let buildings = 0; const buildingList = [];
+    cellsOf(pf).forEach(({ r, c, cell }) => {
+      if (!cell.b) return;
+      const p = buildingPoints(s, cell.b, r, c, pf);
+      buildings += p; buildingList.push({ r, c, b: cell.b, points: p });
+    });
+    const expansions = 4 * an.expansionsUsed;
+    return {
+      perType, animals, bonus, buildings, buildingList, expansions, expansionsUsed: an.expansionsUsed,
+      expansionsTotal: pf.expansions, total: animals + bonus + buildings + expansions, fit, an,
+    };
+  }
+
+  // ---- Tasks -------------------------------------------------------
+  function pushTask(s, t, front) {
+    const task = Object.assign({ placed: [], paid: 0 }, t);
+    if (front && s.pf.tasks.length) s.pf.tasks.splice(1, 0, task); else s.pf.tasks.push(task);
+  }
+  const bordersTask = (label, free, cost, max) => ({ kind: 'borders', label, free, cost, max });
+  const troughsTask = (label, free, cost, max) => ({ kind: 'troughs', label, free, cost, max });
+
+  // Run after the task queue changes. Checks capacity, then lets play continue.
+  function afterTasks(s) {
+    const pf = s.pf;
+    if (pf.tasks.length) return;
+    if (!pfFit(s).fits) { pushTask(s, { kind: 'release', label: 'Return animals' }); return; }
+    const after = pf.after; pf.after = null;
+    if (after === 'turn') { s.turn.placed.player++; nextTurn(s); } else if (after === 'extra') advanceExtra(s);
+  }
+  function finishTask(s) { s.pf.tasks.shift(); afterTasks(s); }
+  function checkCapacity(s) { if (s.pf && !s.pf.tasks.length) afterTasks(s); }
+
+  function pfGain(s, t, n, why) {
+    s.pf.animals[t] += n;
+    log(s, 'player', `${why ? why + ': ' : ''}you gain ${n} ${t}.`);
+  }
+
+  function pfGainBorders(s, n, why) {
+    if (!n) return;
+    s.pf.borders += n;
+    if (owns(s, 'player', 'woodshop')) pushTask(s, bordersTask(`Woodshop: you may build the ${plural(n, 'new border')} for free`, n, null, n));
+    if (why) log(s, 'player', `${why}: you gain ${plural(n, 'border')}.`);
+  }
+
+  function taskSpots(s, t) {
+    const pf = s.pf; const out = [];
+    if (t.kind === 'building') {
+      const b = BLD.byId[t.id];
+      let opts;
+      if (t.adjToId) {
+        const at = cellsOf(pf).find((x) => x.cell.b && x.cell.b.id === t.adjToId);
+        if (at) opts = { adjTo: [at.r, at.c] };
+      }
+      return spotsOn(pf, b.place, opts);
+    }
+    if (t.kind === 'stall') {
+      if (t.firm) return cellsOf(pf).filter((x) => x.cell.t && !x.cell.b).map(({ r, c }) => ({ r, c }));
+      return spotsOn(pf, 'empty');
+    }
+    if (t.kind === 'stables') return cellsOf(pf).filter((x) => x.cell.b && x.cell.b.kind === 'stall').map(({ r, c }) => ({ r, c }));
+    if (t.kind === 'troughs') return cellsOf(pf).filter((x) => !x.cell.t).map(({ r, c }) => ({ r, c }));
+    return out;
+  }
+
+  function placeBuildingTile(s, r, c, id) {
+    const pf = s.pf; const cell = pf.grid[r][c]; const old = cell.b;
+    if (old) {
+      if (old.kind === 'stall' || old.kind === 'stable') s.supply.stallTiles++;
+      else if (old.id !== 'cottage' && s.buildings[old.id]) s.buildings[old.id].owner = null;
+    }
+    cell.b = { kind: 'special', id };
+    return old;
+  }
+
+  function insertColumn(pf, side) {
+    if (side === 'left') {
+      pf.grid.forEach((row) => row.unshift({ b: null, t: false }));
+      pf.h.forEach((row) => row.unshift(false));
+      pf.v.forEach((row) => row.unshift(false));
+      pf.cols.unshift('exp');
+    } else {
+      pf.grid.forEach((row) => row.push({ b: null, t: false }));
+      pf.h.forEach((row) => row.push(false));
+      pf.v.forEach((row) => row.push(false));
+      pf.cols.push('exp');
+    }
+    pf.expansions++;
+  }
+
+  // Player taps an edge while a border task is active.
+  function pfEdge(s, kind, r, c) {
+    const pf = s.pf; const t = pf.tasks[0];
+    if (!t || t.kind !== 'borders') throw new Error('Tap edges only while placing borders.');
+    const arr = kind === 'h' ? pf.h : pf.v;
+    const idx = t.placed.findIndex((p) => p.kind === kind && p.r === r && p.c === c);
+    if (idx >= 0) {
+      t.placed.splice(idx, 1); arr[r][c] = false; pf.borders++;
+      const needPaid = Math.max(0, t.placed.length - t.free);
+      if (t.paid > needPaid) { refund(pf, t.cost); t.paid--; }
+      return;
+    }
+    if (arr[r][c]) throw new Error('There is already a border on that edge.');
+    if (edgeClosed(pf, kind, r, c)) throw new Error('A building wall already closes that edge.');
+    if (pf.borders <= 0) throw new Error('You have no borders left in your supply.');
+    if (t.max != null && t.placed.length >= t.max) throw new Error(`You can place at most ${plural(t.max, 'border')} here.`);
+    const mustPay = t.placed.length >= t.free;
+    if (mustPay) {
+      if (!t.cost) throw new Error('No more free borders.');
+      if (!canPay(pf, t.cost)) throw new Error(`You cannot pay ${costText(t.cost)} for another border.`);
+      payCost(pf, t.cost); t.paid++;
+    }
+    arr[r][c] = true; pf.borders--;
+    t.placed.push({ kind, r, c });
+  }
+
+  // Player taps a farm space while a task is active.
+  function pfCell(s, r, c) {
+    const pf = s.pf; const t = pf.tasks[0];
+    if (!t) throw new Error('No farm task is active. Turn on "Edit farm" to change the farm directly.');
+    const cell = pf.grid[r][c];
+    const here = (p) => p.r === r && p.c === c;
+    const valid = () => taskSpots(s, t).some(here);
+    switch (t.kind) {
+      case 'troughs': {
+        const idx = t.placed.findIndex(here);
+        if (idx >= 0) {
+          t.placed.splice(idx, 1); cell.t = false; s.supply.troughs++;
+          const needPaid = Math.max(0, t.placed.length - t.free);
+          if (t.paid > needPaid) { refund(pf, t.cost); t.paid--; }
+          return;
+        }
+        if (cell.t) throw new Error('That space already has a feeding trough.');
+        if (s.supply.troughs <= 0) throw new Error('No feeding troughs are left in the supply.');
+        if (t.max != null && t.placed.length >= t.max) throw new Error(`You can place at most ${plural(t.max, 'feeding trough')} here.`);
+        if (t.placed.length >= t.free) {
+          if (!t.cost) throw new Error('No more free feeding troughs.');
+          if (!canPay(pf, t.cost)) throw new Error(`You cannot pay ${costText(t.cost)} for another feeding trough.`);
+          payCost(pf, t.cost); t.paid++;
+        }
+        cell.t = true; s.supply.troughs--; t.placed.push({ r, c });
+        return;
+      }
+      case 'stall': {
+        if (t.placed.length && here(t.placed[0])) {
+          const p = t.placed.pop();
+          cell.b = null; s.supply.stallTiles++; refund(pf, t.cost);
+          if (p.barn) pf.flags.barnPending = true;
+          if (p.trough) { cell.t = true; s.supply.troughs--; }
+          return;
+        }
+        if (t.placed.length) throw new Error('You already built the stall. Tap it again to take it back.');
+        if (!valid()) throw new Error(t.firm ? 'Choose a feeding trough that is not on a building.' : 'You cannot build a stall on that space.');
+        if (s.supply.stallTiles <= 0) throw new Error('No stall tiles are left in the supply.');
+        if (!canPay(pf, t.cost)) throw new Error(`You cannot pay ${costText(t.cost)}.`);
+        payCost(pf, t.cost); s.supply.stallTiles--;
+        const p = { r, c, barn: false, trough: false };
+        if (t.firm) { cell.t = false; s.supply.troughs++; p.trough = true; }
+        cell.b = { kind: 'stall' };
+        if (pf.flags.barnPending) { pf.flags.barnPending = false; cell.b.kind = 'stable'; p.barn = true; }
+        t.placed.push(p);
+        return;
+      }
+      case 'stables': {
+        const idx = t.placed.findIndex(here);
+        if (idx >= 0) {
+          const p = t.placed.splice(idx, 1)[0];
+          cell.b = { kind: 'stall' }; refund(pf, p.pay);
+          return;
+        }
+        if (!valid()) throw new Error('Tap one of your regular stalls to upgrade it.');
+        const pay = t.pay === 'stone' ? { stone: 5 } : { wood: pfStableWood(s) };
+        if (!canPay(pf, pay)) throw new Error(`You cannot pay ${costText(pay)}. Switch the payment or press Done.`);
+        payCost(pf, pay); cell.b = { kind: 'stable' }; t.placed.push({ r, c, pay });
+        return;
+      }
+      case 'building': {
+        if (!valid()) throw new Error(`${bname(t.id)} cannot go on that space.`);
+        const old = placeBuildingTile(s, r, c, t.id);
+        if (old && old.kind === 'stall') log(s, 'player', `${bname(t.id)} replaces a stall; the tile returns to the supply.`);
+        else if (old && old.kind === 'stable') log(s, 'player', `${bname(t.id)} replaces a stable; the tile returns to the supply as a stall.`);
+        else if (old && old.id !== 'cottage') log(s, 'player', `${bname(t.id)} replaces ${bname(old.id)}, which returns to the supply.`);
+        finishTask(s);
+        return;
+      }
+      default:
+        throw new Error('This task does not use the farm spaces.');
+    }
+  }
+
+  // Player chooses an option for the active task.
+  function pfPick(s, value) {
+    const pf = s.pf; const t = pf.tasks[0];
+    if (!t) throw new Error('No farm task is active.');
+    switch (t.kind) {
+      case 'expansion': {
+        if (value !== 'left' && value !== 'right') throw new Error('Choose left or right.');
+        if (s.supply.expansions <= 0) throw new Error('No farm expansions are left.');
+        s.supply.expansions--; insertColumn(pf, value);
+        log(s, 'player', `You add a farm expansion on the ${value} (${pf.expansions} total).`);
+        if (owns(s, 'player', 'cattleFarm') && ['sheep', 'pig', 'horse'].some((x) => pf.animals[x] > 0)) {
+          pushTask(s, { kind: 'cattleFarm', label: 'Cattle Farm: you may trade 1 sheep, pig or horse for 1 cow' }, true);
+        }
+        finishTask(s);
+        return;
+      }
+      case 'gain':
+        if (!t.options.includes(value)) throw new Error('Choose one of the listed animals.');
+        pfGain(s, value, 1, t.why); finishTask(s); return;
+      case 'gainRes':
+        if (!RES.includes(value)) throw new Error('Choose wood, stone or reed.');
+        pf.res[value]++; log(s, 'player', `${t.why}: you gain 1 ${value}.`); finishTask(s); return;
+      case 'cattleFarm':
+        if (!['sheep', 'pig', 'horse'].includes(value) || pf.animals[value] < 1) throw new Error('Choose an animal you have.');
+        pf.animals[value]--; pf.animals.cow++;
+        log(s, 'player', `Cattle Farm: you trade 1 ${value} for 1 cow.`); finishTask(s); return;
+      case 'carver':
+        if (pf.res.stone < 1) throw new Error('You have no stone.');
+        pf.res.stone--; pf.stoneCarver++;
+        log(s, 'player', `Stone Carver: you place 1 stone on it (${pf.stoneCarver} total).`); finishTask(s); return;
+      case 'trade': {
+        const [x, y, animal] = String(value).split(':');
+        if (!RES.includes(x) || !RES.includes(y) || x === y || !ANIMALS.includes(animal)) throw new Error('Choose two different resources and an animal.');
+        if (pf.res[x] < 1 || pf.res[y] < 1) throw new Error('You do not have those resources.');
+        pf.res[x]--; pf.res[y]--; pf.animals[animal]++;
+        log(s, 'player', `Trading Station: you pay 1 ${x} and 1 ${y} for 1 ${animal}.`); finishTask(s); return;
+      }
+      case 'stables':
+        if (value !== 'wood' && value !== 'stone') throw new Error('Pay with wood or stone.');
+        t.pay = value; return;
+      default:
+        throw new Error('This task has no options to choose.');
+    }
+  }
+
+  function pfDone(s) {
+    const pf = s.pf; const t = pf.tasks[0];
+    if (!t) return;
+    const info = taskInfo(s, t);
+    if (!info.canDone) throw new Error(info.blocker || 'Finish this step first.');
+    const n = t.placed.length;
+    switch (t.kind) {
+      case 'borders': if (n) log(s, 'player', `${t.label.split(':')[0]}: you build ${plural(n, 'border')}${t.paid ? ` (paid ${costText(scaleCost(t.cost, t.paid))})` : ''}.`); break;
+      case 'troughs': if (n) log(s, 'player', `${t.label.split(':')[0]}: you place ${plural(n, 'feeding trough')}${t.paid ? ` (paid ${costText(scaleCost(t.cost, t.paid))})` : ''}.`); break;
+      case 'stall': if (n) log(s, 'player', `${t.label.split(':')[0]}: you build a ${t.placed[0].barn ? 'stall, upgraded to a stable by the Barn' : 'stall'} (${costText(t.cost)}).`); break;
+      case 'stables': if (n) log(s, 'player', `You upgrade ${plural(n, 'stall')} to ${n === 1 ? 'a stable' : 'stables'}.`); break;
+      default: break;
+    }
+    finishTask(s);
+  }
+
+  function scaleCost(c, k) {
+    const out = {}; Object.keys(c || {}).forEach((x) => { out[x] = c[x] * k; }); return out;
+  }
+
+  // Text and state of a task, for the UI (and a future bot).
+  function taskInfo(s, t) {
+    const pf = s.pf; t = t || pf.tasks[0];
+    if (!t) return null;
+    const n = t.placed.length;
+    const info = { kind: t.kind, title: t.label, text: '', canDone: true, blocker: '', options: [], doneLabel: 'Done' };
+    switch (t.kind) {
+      case 'borders': {
+        const parts = [];
+        if (t.free) parts.push(`${t.free} free`);
+        if (t.cost) parts.push(`${t.free ? 'then ' : ''}${costText(t.cost)} each`);
+        info.text = `Tap the edges of your farm where you placed borders (${parts.join(', ')}${t.max != null ? `; at most ${t.max}` : ''}). Tap a new border again to remove it. Placed: ${n}. Borders left in your supply: ${pf.borders}.`;
+        break;
+      }
+      case 'troughs': {
+        const parts = [];
+        if (t.free) parts.push(t.free === 1 ? 'the first is free' : `the first ${t.free} are free`);
+        if (t.cost) parts.push(`${t.free ? 'then ' : ''}${costText(t.cost)} each`);
+        info.text = `Tap the farm spaces where you placed feeding troughs (${parts.join(', ')}${t.max != null ? `; at most ${t.max}` : ''}). Placed: ${n}. Troughs left in the supply: ${s.supply.troughs}.`;
+        break;
+      }
+      case 'stall':
+        info.text = t.firm
+          ? `Tap a feeding trough that is not on a building. It returns to the supply and a stall takes its place (${costText(t.cost)}).`
+          : `Tap the empty farm space where you built the stall (${costText(t.cost)}).${pf.flags.barnPending ? ' Barn: this stall becomes a stable for free.' : ''}${pf.flags.cluster ? ' Cottage Extension: it must touch another building.' : ''}`;
+        break;
+      case 'stables':
+        info.text = `Tap each stall you upgraded. Each costs ${pfStableWood(s)} wood or 5 stone. Paying with: ${t.pay === 'stone' ? 'stone' : 'wood'}. Upgraded: ${n}.`;
+        info.options = [{ value: 'wood', label: `Pay ${pfStableWood(s)} wood`, active: t.pay !== 'stone' }, { value: 'stone', label: 'Pay 5 stone', active: t.pay === 'stone' }];
+        break;
+      case 'building': {
+        const spots = taskSpots(s, t);
+        info.text = `Tap the farm space where you placed ${bname(t.id)}.`;
+        if (spots.length) { info.canDone = false; info.blocker = `Place ${bname(t.id)} on your farm first.`; } else info.text += ' There is no valid space for it, so you can skip this step.';
+        info.doneLabel = 'Skip';
+        break;
+      }
+      case 'expansion':
+        info.text = 'Which side of your farm did you add the expansion to?';
+        info.options = [{ value: 'left', label: 'Left' }, { value: 'right', label: 'Right' }];
+        info.canDone = false; info.blocker = 'Choose a side for the expansion.';
+        break;
+      case 'gain':
+        info.text = 'Choose the animal you gain.';
+        info.options = t.options.map((x) => ({ value: x, label: cap(x) }));
+        info.doneLabel = 'Skip';
+        break;
+      case 'gainRes':
+        info.text = 'Choose the building resource you gain.';
+        info.options = RES.map((x) => ({ value: x, label: cap(x) }));
+        info.doneLabel = 'Skip';
+        break;
+      case 'cattleFarm':
+        info.text = 'Choose an animal to trade for 1 cow, or skip.';
+        info.options = ['sheep', 'pig', 'horse'].filter((x) => pf.animals[x] > 0).map((x) => ({ value: x, label: `1 ${x} → 1 cow` }));
+        info.doneLabel = 'Skip';
+        break;
+      case 'carver':
+        info.text = 'You may place 1 stone from your supply on the Stone Carver (2 points each).';
+        info.options = [{ value: 'yes', label: 'Place 1 stone' }];
+        info.doneLabel = 'Skip';
+        break;
+      case 'trade': {
+        info.text = 'You may pay 2 different building resources for 1 animal.';
+        const pairs = [['wood', 'stone'], ['wood', 'reed'], ['stone', 'reed']].filter(([x, y]) => pf.res[x] > 0 && pf.res[y] > 0);
+        pairs.forEach(([x, y]) => ANIMALS.forEach((a) => info.options.push({ value: `${x}:${y}:${a}`, label: `1 ${x} + 1 ${y} → 1 ${a}` })));
+        info.doneLabel = 'Skip';
+        break;
+      }
+      case 'release': {
+        const fit = pfFit(s);
+        info.text = fit.fits ? 'All your animals fit now.' : `Your farm can hold ${fit.housed} of your ${fit.total} animals. Return ${plural(fit.over, 'animal')} to the general supply with the − buttons, or build more room in Edit farm mode.`;
+        info.canDone = fit.fits; info.blocker = 'Your animals do not fit yet.';
+        break;
+      }
+      case 'adjust':
+        info.text = t.text || 'Use the + and − buttons to record the change.';
+        break;
+      default: break;
+    }
+    return info;
+  }
+
+  // ---- Buildings for the player ------------------------------------
+  function pfPayOptions(s, id) {
+    const b = BLD.byId[id];
+    return [b.cost].concat(b.alt || []).map((c) => {
+      const x = Object.assign({}, c);
+      if (x.wood > 0 && pfSawmill(s)) x.wood -= 1;
+      return x;
+    }).filter((c) => canPay(s.pf, c));
+  }
+
+  // Can the player build this special building now? Returns { ok, reason, pays }.
+  function pfBuildable(s, id, opts) {
+    const st = s.buildings[id];
+    if (!st || !st.inPlay || st.owner) return { ok: false, reason: 'Not available.', pays: [] };
+    const pays = pfPayOptions(s, id);
+    if (!pays.length) return { ok: false, reason: `You cannot pay ${costText(BLD.byId[id].cost)}.`, pays };
+    const pf = s.pf;
+    if (id === 'duckPond' && analyzeFarm(s).unusedCount < 6) return { ok: false, reason: 'Needs 6 or more unused farm spaces.', pays };
+    if (id === 'fodderBeet' && !ANIMALS.every((t) => pf.animals[t] >= 2)) return { ok: false, reason: 'Needs 2 or more of every animal type.', pays };
+    if (id === 'cottageExtension' && !(s.round === 1 && s.turn.placed.player === 1)) return { ok: false, reason: 'Only with your 2nd action in round 1.', pays };
+    if (!(opts && opts.adjacentLater) && !spotsOn(pf, BLD.byId[id].place).length) return { ok: false, reason: 'No valid farm space for it.', pays };
+    return { ok: true, reason: '', pays };
+  }
+
+  function pfClaim(s, id, details, msgs) {
+    const pf = s.pf;
+    const chk = pfBuildable(s, id, { adjacentLater: !!details.adjToId });
+    if (!chk.ok) throw new Error(`${bname(id)}: ${chk.reason}`);
+    const pay = details.pay && chk.pays.find((c) => costText(c) === costText(details.pay)) ? details.pay : chk.pays[0];
+    payCost(pf, pay);
+    s.buildings[id].owner = 'player';
+    msgs.push(`build ${bname(id)} (${costText(pay)}).`);
+    pushTask(s, { kind: 'building', id, adjToId: details.adjToId || null, label: `Place ${bname(id)}` });
+    pfOnBuild(s, id, msgs);
+    if (id === 'conservatory' && details.second) pfClaim(s, details.second, { adjToId: 'conservatory', pay: details.secondPay }, msgs);
+  }
+
+  function pfOnBuild(s, id, msgs) {
+    const pf = s.pf; const name = bname(id);
+    const gain = (t, n) => { pf.animals[t] += n || 1; msgs.push(`${name}: gain ${n || 1} ${t}.`); };
+    switch (id) {
+      case 'shelter': pushTask(s, { kind: 'gain', options: ANIMALS.slice(), why: name, label: `${name}: gain 1 animal` }); break;
+      case 'openStable': pushTask(s, { kind: 'gain', options: ['cow', 'horse'], why: name, label: `${name}: gain 1 cow or 1 horse` }); break;
+      case 'flooringExpert': pushTask(s, { kind: 'gain', options: ['pig', 'cow'], why: name, label: `${name}: gain 1 pig or 1 cow` }); break;
+      case 'farmShop':
+        pushTask(s, { kind: 'gainRes', why: name, label: `${name}: gain 1 building resource` });
+        pushTask(s, { kind: 'gain', options: ANIMALS.slice(), why: name, label: `${name}: gain 1 animal` });
+        break;
+      case 'barn': pf.flags.barnPending = true; break;
+      case 'cottageExtension': pf.flags.cluster = true; break;
+      case 'countryHouse':
+        gain('cow');
+        if (s.supply.expansions > 0 && !owns(s, 'player', 'cornerHouse')) pushTask(s, { kind: 'expansion', label: `${name}: add 1 farm expansion` });
+        break;
+      case 'cowStall': gain('cow'); break;
+      case 'pigStall': gain('pig'); break;
+      case 'estate': gain('horse'); break;
+      case 'inn': gain('horse'); break;
+      case 'fodderBeet': ANIMALS.forEach((t) => { pf.animals[t]++; }); msgs.push(`${name}: gain 1 sheep, 1 pig, 1 cow and 1 horse.`); break;
+      case 'hayRack': ['sheep', 'cow', 'horse'].forEach((t) => { pf.animals[t]++; }); msgs.push(`${name}: gain 1 sheep, 1 cow and 1 horse.`); break;
+      case 'duckPond': pf.res.reed++; msgs.push(`${name}: gain 1 reed.`); break;
+      case 'materialsOutlet': pf.res.wood += 4; pf.res.stone += 3; msgs.push(`${name}: gain 4 wood and 3 stone.`); break;
+      case 'reedHut': pf.res.reed += 3; msgs.push(`${name}: get the 3 reed back.`); break;
+      case 'feedStorehouse': pushTask(s, troughsTask(`${name}: place 1 free feeding trough`, 1, null, 1)); break;
+      case 'fenceBuilder': pushTask(s, bordersTask(`${name}: place borders for 1 wood each`, 0, { wood: 1 }, null)); break;
+      case 'servantsHut':
+        pushTask(s, bordersTask(`${name}: place 2 borders for free`, 2, null, 2));
+        pushTask(s, troughsTask(`${name}: you may pay ${pfSawmill(s) ? 1 : 2} wood for 1 feeding trough`, 0, { wood: pfSawmill(s) ? 1 : 2 }, 1));
+        break;
+      case 'organicFarm':
+        pushTask(s, { kind: 'adjust', label: `${name}: extra animals`, text: 'Each pasture with exactly 1 animal gains 1 more of that type. Add those animals with the + buttons, then press Done.' });
+        break;
+      default: break;
+    }
+  }
+
+  // ---- Player abilities usable at any time ---------------------------
+  function pfAbility(s, what, arg) {
+    const pf = s.pf;
+    if (!pf) throw new Error('Your farm is not being recorded.');
+    switch (what) {
+      case 'cattleMarket':
+        if (!owns(s, 'player', 'cattleMarket')) throw new Error('You do not own the Cattle Market.');
+        if (pf.res.reed < 1) throw new Error('You have no reed.');
+        pf.res.reed--;
+        log(s, 'player', 'Cattle Market: you pay 1 reed for 1 animal.');
+        pushTask(s, { kind: 'gain', options: ANIMALS.slice(), why: 'Cattle Market', label: 'Cattle Market: gain 1 animal' });
+        return;
+      case 'animalTrader': {
+        if (!owns(s, 'player', 'animalTrader')) throw new Error('You do not own the Animal Trader.');
+        if (!(s.phase === 'work' || s.phase === 'extra')) throw new Error('The Animal Trader works only in the work phase.');
+        const [x, y, z] = arg || [];
+        if (!ANIMALS.includes(x) || !ANIMALS.includes(y) || !ANIMALS.includes(z) || new Set([x, y, z]).size !== 3) throw new Error('Choose two different animals to give and a third type to get.');
+        if (pf.animals[x] < 1 || pf.animals[y] < 1) throw new Error('You do not have those animals.');
+        pf.animals[x]--; pf.animals[y]--; pf.animals[z]++;
+        log(s, 'player', `Animal Trader: you trade 1 ${x} and 1 ${y} for 1 ${z}.`);
+        checkCapacity(s);
+        return;
+      }
+      case 'buildingFirm':
+        if (!owns(s, 'player', 'buildingFirm')) throw new Error('You do not own the Building Firm.');
+        if (pf.res.stone < 2) throw new Error('You need 2 stone.');
+        if (s.supply.stallTiles <= 0) throw new Error('No stall tiles are left in the supply.');
+        if (!cellsOf(pf).some((c) => c.cell.t && !c.cell.b)) throw new Error('You have no feeding trough outside a building.');
+        pushTask(s, { kind: 'stall', firm: true, cost: { stone: 2 }, label: 'Building Firm: replace a feeding trough with a stall' });
+        return;
+      case 'assemblyHall':
+        if (!owns(s, 'player', 'assemblyHall')) throw new Error('You do not own the Assembly Hall.');
+        if (pf.borders < 2) throw new Error('You need 2 unused borders: 1 to give and 1 to build.');
+        pf.borders--; s.automa.borders++;
+        log(s, 'player', 'Assembly Hall: you give the Automa 1 border, then build 1 border for free.');
+        pushTask(s, bordersTask('Assembly Hall: build 1 border for free', 1, null, 1));
+        return;
+      default: throw new Error('Unknown ability.');
+    }
+  }
+
+  function pfBreed(s, label) {
+    const pf = s.pf; const min = owns(s, 'player', 'fertilityCenter') ? 1 : 2;
+    const cand = ANIMALS.filter((t) => pf.animals[t] >= min);
+    const an = analyzeFarm(s);
+    const base = pfFit(s, pf.animals, { an, breeding: true }).housed;
+    let best = []; let bestPts = -Infinity;
+    for (let mask = 0; mask < (1 << cand.length); mask++) {
+      const sub = cand.filter((t, i) => mask & (1 << i));
+      const counts = Object.assign({}, pf.animals); sub.forEach((t) => { counts[t]++; });
+      if (pfFit(s, counts, { an, breeding: true }).housed - base < sub.length) continue;
+      const pts = animalPoints(counts);
+      if (pts > bestPts || (pts === bestPts && sub.length > best.length)) { bestPts = pts; best = sub; }
+    }
+    best.forEach((t) => { pf.animals[t]++; });
+    const lost = cand.filter((t) => !best.includes(t));
+    log(s, 'player', `${label}: ${best.length ? `you gain 1 ${best.join(', 1 ')}` : 'no newborns'}${lost.length ? ` (no room for a newborn ${lost.join(' or ')})` : ''}.`);
+    return best;
+  }
+
+  // ---- Edit mode: direct corrections to the recorded farm ------------
+  function pfEditEdge(s, kind, r, c) {
+    const pf = s.pf; const arr = kind === 'h' ? pf.h : pf.v;
+    if (arr[r][c]) { arr[r][c] = false; pf.borders++; return; }
+    arr[r][c] = true; pf.borders = Math.max(0, pf.borders - 1);
+  }
+
+  function pfEditCell(s, r, c, change) {
+    const pf = s.pf; const cell = pf.grid[r][c];
+    if ('trough' in change && change.trough !== cell.t) {
+      cell.t = !!change.trough;
+      s.supply.troughs = Math.max(0, s.supply.troughs + (cell.t ? -1 : 1));
+    }
+    if ('building' in change) {
+      const want = change.building || null; const old = cell.b;
+      const oldKey = old ? (old.kind === 'special' ? old.id : old.kind) : null;
+      if (want === oldKey) return;
+      if (old) {
+        if (old.kind === 'stall' || old.kind === 'stable') s.supply.stallTiles++;
+        else if (old.id !== 'cottage' && s.buildings[old.id]) s.buildings[old.id].owner = null;
+      }
+      cell.b = null;
+      if (!want) return;
+      if (want === 'stall' || want === 'stable') { cell.b = { kind: want }; s.supply.stallTiles = Math.max(0, s.supply.stallTiles - 1); return; }
+      if (want === 'cottage') { cell.b = { kind: 'special', id: 'cottage' }; return; }
+      const st = s.buildings[want];
+      if (!st || st.owner === 'automa') throw new Error('That building is not available to you.');
+      cellsOf(pf).forEach((x) => { if (x.cell.b && x.cell.b.id === want) x.cell.b = null; });
+      st.owner = 'player';
+      cell.b = { kind: 'special', id: want };
+    }
+  }
+
+  function pfEditExpansion(s, side, add) {
+    const pf = s.pf;
+    if (add) {
+      if (s.supply.expansions > 0) s.supply.expansions--;
+      insertColumn(pf, side);
+      return;
+    }
+    const W = width(pf); const c = side === 'left' ? 0 : W - 1;
+    if (pf.cols[c] !== 'exp') throw new Error(`There is no farm expansion on the ${side}.`);
+    if ([0, 1, 2].some((r) => pf.grid[r][c].b || pf.grid[r][c].t)) throw new Error('Remove the buildings and troughs on that expansion first.');
+    let back = 0;
+    for (let r = 0; r < 4; r++) if (pf.h[r][c]) back++;
+    const outer = side === 'left' ? 0 : W;
+    for (let r = 0; r < 3; r++) if (pf.v[r][outer]) back++;
+    pf.grid.forEach((row) => row.splice(c, 1));
+    pf.h.forEach((row) => row.splice(c, 1));
+    pf.v.forEach((row) => row.splice(outer, 1));
+    pf.cols.splice(c, 1);
+    pf.expansions--; pf.borders += back; s.supply.expansions++;
+  }
+
+  function pfAnimal(s, t, delta) {
+    const pf = s.pf;
+    const v = Math.max(0, pf.animals[t] + delta);
+    if (v === pf.animals[t]) return;
+    const d = v - pf.animals[t]; pf.animals[t] = v;
+    log(s, 'player', d < 0 ? `You return ${plural(-d, t)} to the general supply.` : `Correction: you add ${plural(d, t)}.`);
+  }
+
+  // Start recording the farm in a game that began without it.
+  function startFarmRecord(s) {
+    if (s.pf) return;
+    s.pf = newPlayerFarm();
+    BLD.list.forEach((b) => { if (s.buildings[b.id].owner === 'player') pushTask(s, { kind: 'building', id: b.id, label: `Place ${b.name}` }); });
+    log(s, 'player', 'You start recording your farm. Use Edit farm to enter its current state.');
   }
 
   // ------------------------------------------------------------------
@@ -1173,6 +2022,20 @@
   function setPlayerBuilding(s, id, owned) {
     const st = s.buildings[id];
     if (!st || st.owner === 'automa') return;
+    if (s.pf) {
+      const pf = s.pf;
+      if (owned && st.owner !== 'player') {
+        st.owner = 'player';
+        if (spotsOn(pf, BLD.byId[id].place).length) pushTask(s, { kind: 'building', id, label: `Place ${bname(id)}` });
+      } else if (!owned) {
+        cellsOf(pf).forEach((x) => { if (x.cell.b && x.cell.b.id === id) x.cell.b = COTTAGE_IDS.includes(id) ? { kind: 'special', id: 'cottage' } : null; });
+        pf.tasks = pf.tasks.filter((t) => !(t.kind === 'building' && t.id === id));
+        st.owner = null;
+        afterTasks(s);
+      }
+      log(s, 'game', `Manual correction: ${bname(id)} ${owned ? 'marked as yours' : 'returned to the supply'}.`);
+      return;
+    }
     st.owner = owned ? 'player' : null;
     log(s, 'game', `Manual correction: ${bname(id)} ${owned ? 'marked as yours' : 'returned to the supply'}.`);
   }
@@ -1184,5 +2047,9 @@
     automaTurn, playerCanTake, playerTakeSpace, playerExtraSkip, playerPreBreeding,
     resolveBreeding, nextRound, result, adjust, setPlayerBuilding, owns, edgeCapacity, troughCount,
     goodsText, fmt, costText, bname,
+    // Player farm record
+    HOLD, newPlayerFarm, analyzeFarm, maxHoused, pfFit, pfScore, taskInfo, taskSpots, edgeClosed, pfBordersBuilt,
+    pfEdge, pfCell, pfPick, pfDone, pfBuildable, pfPayOptions, pfAbility, pfBreed,
+    pfEditEdge, pfEditCell, pfEditExpansion, pfAnimal, startFarmRecord, pfBusy,
   };
 });
