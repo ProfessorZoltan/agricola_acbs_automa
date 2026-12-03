@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ACBAS Solo Companion – EDPS Automa</title>
+  <title>ACBAS Solo Companion – EDP's solo rules</title>
   <meta name="description" content="Solo companion for Agricola: All Creatures Big and Small using EDP's solo rules. Runs the Automa: board, dice, decisions, farm and score.">
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -106,7 +106,7 @@
       <svg class="icon brand-icon"><use href="#i-sheep"/></svg>
       <div>
         <h1>All Creatures Solo Companion</h1>
-        <p class="subtitle">EDP's solo rules · Automa or strategic bot opponent</p>
+        <p class="subtitle"><a href="https://boardgamegeek.com/thread/2474914/solo-edps-solo-rules-for-agricola-all-creatures-bi" target="_blank" rel="noopener">EDP's solo rules</a> · Automa or strategic bot opponent</p>
       </div>
     </div>
     <div id="roundTrack" class="round-track" aria-label="Round"></div>
@@ -121,7 +121,7 @@
   <main id="setupScreen" class="setup hidden">
     <section class="card setup-card">
       <h2>New solo game</h2>
-      <p class="muted">Set up your physical copy as usual. This app runs your opponent: its decisions, its farm and its score. Choose the EDPS Automa or the strategic bot. You can also record your own farm in the app, so it tracks your supply and calculates your score.</p>
+      <p class="muted">Set up your physical copy as usual. This app runs your opponent: its decisions, its farm and its score. Choose the Automa from <a href="https://boardgamegeek.com/thread/2474914/solo-edps-solo-rules-for-agricola-all-creatures-bi" target="_blank" rel="noopener">EDP's solo rules</a> or the strategic bot. You can also record your own farm in the app, so it tracks your supply and calculates your score.</p>
 
       <div class="form-grid">
         <fieldset>
@@ -144,7 +144,7 @@
 
         <fieldset>
           <legend>Opponent</legend>
-          <label class="radio"><input type="radio" name="opponent" value="edps" checked> EDPS Automa: rolls a D12 to choose its actions and scores by the EDPS rules</label>
+          <label class="radio"><input type="radio" name="opponent" value="edps" checked> Automa (EDP's solo rules): rolls a D12 to choose its actions and scores by EDP's solo rules</label>
           <label class="radio"><input type="radio" name="opponent" value="bot"> Strategic bot: plays by the full player rules on its own farm, builds borders, troughs and buildings, and scores like a player</label>
         </fieldset>
 
@@ -169,7 +169,7 @@
 
         <fieldset id="scoringFieldset">
           <legend>Automa scoring (difficulty)</legend>
-          <p class="muted small">The EDPS defaults are 4 per expansion, 1 per trough and ½ per built border. Raise or lower them to change the difficulty.</p>
+          <p class="muted small">The defaults in EDP's solo rules are 4 per expansion, 1 per trough and ½ per built border. Raise or lower them to change the difficulty.</p>
           <div class="score-opts">
             <label class="field">Per expansion <input id="scExp" type="number" step="0.5" value="4" class="input"></label>
             <label class="field">Per trough <input id="scTrough" type="number" step="0.5" value="1" class="input"></label>
