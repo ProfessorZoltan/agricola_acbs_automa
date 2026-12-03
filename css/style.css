@@ -270,7 +270,7 @@ legend { font-family: var(--serif); font-weight: 700; color: var(--wood-dark); p
 .col-labels { display: grid; margin-bottom: 2px; }
 .col-label { font-size: .68rem; color: var(--muted); text-align: center; }
 .pfarm {
-  display: grid; grid-template-rows: 14px 66px 14px 66px 14px 66px 14px; width: max-content;
+  display: grid; grid-template-rows: 14px 84px 14px 84px 14px 84px 14px; width: max-content;
   background: linear-gradient(#5f8a33, #4c7426); border-radius: 8px; padding: 4px; border: 3px solid var(--grass-dark);
 }
 .pfarm .post { background: #3d5e1f; border-radius: 3px; margin: 3px; }
@@ -282,7 +282,15 @@ legend { font-family: var(--serif); font-weight: 700; color: var(--wood-dark); p
 .pfarm .edge.clickable { cursor: pointer; }
 .pfarm .edge.clickable:not(.on):not(.wall) { background: rgba(255, 255, 255, .32); }
 .pfarm .edge.clickable:hover, .pfarm .edge.clickable:focus-visible { outline: 2px solid var(--player); outline-offset: 0; background: #ffe26a; }
-.pfarm .pcell { width: 74px; height: 66px; position: relative; border-width: 1px; }
+.pfarm .pcell { width: 74px; height: 84px; position: relative; border-width: 1px; display: flex; flex-direction: column; padding: 2px; gap: 1px; }
+.pfarm .pcell .cell-main { flex: 1; min-height: 0; position: relative; display: flex; align-self: stretch; }
+.pfarm .pcell .cell-animals { align-self: stretch; }
+.field-name { display: inline-flex; align-items: center; gap: .3rem; }
+.field-name .icon { width: 1.4em; height: 1.4em; }
+.pfarm .pcell .cell-main .tile { height: 100%; }
+.pfarm .pcell .cell-animals { height: 16px; display: flex; gap: 2px; justify-content: center; align-items: center; }
+.pfarm .herd { display: inline-flex; align-items: center; font-size: .7rem; font-weight: 800; background: rgba(255, 253, 246, .88); border-radius: 8px; padding: 0 3px 0 1px; line-height: 1; }
+.pfarm .herd .icon { width: 14px; height: 14px; }
 .pfarm .pcell.exp { border-style: dashed; }
 .pfarm .pcell.pasture { border-color: #2f4f14; }
 .pfarm .pcell.target { outline: 3px solid var(--player); outline-offset: -3px; cursor: pointer; }
@@ -298,7 +306,7 @@ legend { font-family: var(--serif); font-weight: 700; color: var(--wood-dark); p
 .pfarm .pcell .tile .tname { display: block; max-height: 2.1em; overflow: hidden; }
 .pfarm .pcell .tile .pts { font-size: .6rem; white-space: nowrap; }
 .pfarm-wrap { display: inline-block; max-width: 100%; }
-.pfarm .pcell .tile ~ .trough { top: 2px; right: 2px; bottom: auto; width: 16px; height: 16px; }
+.pfarm .pcell > .trough { top: 3px; right: 3px; bottom: auto; width: 16px; height: 16px; z-index: 1; }
 .side-label { font-size: .68rem; color: var(--muted); text-align: center; font-style: italic; }
 .fit { font-size: .85rem; margin: .5rem 0 0; padding: .3rem .5rem; border-radius: 5px; }
 .fit.ok { background: #e5efd6; }

@@ -1106,6 +1106,7 @@
     }
     log(s, 'player', `${extra ? "Steward's Office: " : ''}You take ${SPACE_BY_ID[slot].name}. ${msgs.map(cap).join(' ')}`);
     timberShopCheck(s);
+    settleAnimals(s);
     pf.after = extra ? 'extra' : 'turn';
     afterTasks(s);
   }
@@ -1218,13 +1219,7 @@
     s.lastBreeding = { round: s.round, before, born, extraBorn, msgs: ctx.msgs.slice() };
     flush(s, ctx, 'automa');
     if (s.pf) {
-      const pBorn = pfBreed(s, 'Your breeding');
-      if (s.round === ROUNDS && owns(s, 'player', 'breedingStation')) pBorn.push(...pfBreed(s, 'Breeding Station (extra breeding)'));
-      s.lastBreeding.playerBorn = pBorn;
-      if (owns(s, 'player', 'ranch')) {
-        pBorn.filter((t) => t === 'horse').forEach(() => pushTask(s, bordersTask('Ranch: place 1 border for free for the newborn horse', 1, null, 1)));
-      }
-      if (owns(s, 'player', 'stoneCarver') && s.pf.res.stone > 0) pushTask(s, { kind: 'carver', label: 'Stone Carver' });
+      pfBreedStart(s);
     }
     if (s.round >= ROUNDS) {
       s.phase = 'gameover';
@@ -1303,9 +1298,6 @@
   function refund(a, c) {
     if (!c) return;
     a.res.wood += c.wood || 0; a.res.stone += c.stone || 0; a.res.reed += c.reed || 0;
-  }
-  function animalPoints(counts) {
-    return sum(ANIMALS.map((t) => counts[t] + animalBonus(t, counts[t])));
   }
 
   // Pastures, holding units and used spaces.
@@ -1454,11 +1446,21 @@
   function pfScore(s) {
     const pf = s.pf;
     const an = analyzeFarm(s);
-    const fit = pfFit(s, null, { an });
+    const penCell = cellsOf(pf).find((x) => x.cell.b && x.cell.b.id === 'pen');
+    const inPen = (penCell && penCell.cell.a) || {};
+    const un = unplacedOf(pf);
+    const penType = ANIMALS.find((t) => inPen[t] > 0);
+    const total = sum(ANIMALS.map((t) => pf.animals[t]));
+    const over = sum(un.map((x) => Math.max(0, x)));
+    const fit = {
+      total, housed: total - over, fits: over === 0, over,
+      unplaced: ANIMALS.reduce((o, t, i) => Object.assign(o, { [t]: Math.max(0, un[i]) }), {}),
+      penned: penType ? { type: penType, n: inPen[penType] } : null,
+    };
     const perType = {}; let animals = 0; let bonus = 0;
     ANIMALS.forEach((t) => {
       const count = pf.animals[t];
-      const scored = count - (fit.penned && fit.penned.type === t ? fit.penned.n : 0);
+      const scored = count - (inPen[t] || 0);
       const bn = animalBonus(t, scored);
       perType[t] = { count, scored, bonus: bn };
       animals += scored; bonus += bn;
@@ -1476,6 +1478,242 @@
     };
   }
 
+  // ---- Animal layout -------------------------------------------------
+  // Each farm space stores the animals standing on it: cell.a = { sheep: 2 }.
+  // A pasture's animals are spread over its spaces. pf.animals holds the
+  // totals the player owns; animals not on any space are "unplaced".
+  function unitOptions(u, d) {
+    const out = [];
+    if (u.mode === 'each') {
+      const take = [0, 1, 2, 3].map((t) => Math.min(d[t], u.caps[t]));
+      if (sum(take)) out.push(take);
+      return out;
+    }
+    for (let t = 0; t < 4; t++) {
+      if (!d[t] || !u.caps[t]) continue;
+      const take = [0, 0, 0, 0]; take[t] = Math.min(d[t], u.caps[t]); out.push(take);
+    }
+    if (u.mode === 'hayrick') {
+      for (let a = 0; a < 4; a++) {
+        for (let b = a + 1; b < 4; b++) {
+          if (!d[a] || !d[b]) continue;
+          const take = [0, 0, 0, 0]; take[a] = Math.min(d[a], u.small); take[b] = Math.min(d[b], u.small); out.push(take);
+        }
+      }
+    }
+    return out;
+  }
+
+  // Best assignment of animals to holdings: most animals housed, then the
+  // fewest in holdings whose animals do not score (the Pen).
+  function solveAssign(units, need) {
+    const memo = new Map();
+    const val = (u, take) => { const n = sum(take); return n * 1000 + (u.noScore ? 0 : n); };
+    const f = (i, d) => {
+      if (i === units.length || !(d[0] + d[1] + d[2] + d[3])) return 0;
+      const key = i + ':' + d.join(',');
+      if (memo.has(key)) return memo.get(key);
+      let best = f(i + 1, d);
+      for (const take of unitOptions(units[i], d)) {
+        const v = val(units[i], take) + f(i + 1, d.map((x, t) => x - take[t]));
+        if (v > best) best = v;
+      }
+      memo.set(key, best);
+      return best;
+    };
+    const total = f(0, need.slice());
+    const assign = []; let d = need.slice();
+    for (let i = 0; i < units.length; i++) {
+      const target = f(i, d); let chosen = [0, 0, 0, 0];
+      if (f(i + 1, d) !== target) {
+        for (const take of unitOptions(units[i], d)) {
+          if (val(units[i], take) + f(i + 1, d.map((x, t) => x - take[t])) === target) { chosen = take; break; }
+        }
+      }
+      assign.push(chosen); d = d.map((x, t) => x - chosen[t]);
+    }
+    return { housed: Math.floor(total / 1000), assign };
+  }
+
+  const cellA = (cell) => { if (!cell.a) cell.a = {}; return cell.a; };
+  function unitContent(pf, u) {
+    const c = [0, 0, 0, 0];
+    u.cells.forEach(([r, cc]) => { const a = pf.grid[r][cc].a || {}; ANIMALS.forEach((t, i) => { c[i] += a[t] || 0; }); });
+    return c;
+  }
+  function placedTotals(pf) {
+    const c = [0, 0, 0, 0];
+    pf.grid.flat().forEach((cell) => { const a = cell.a || {}; ANIMALS.forEach((t, i) => { c[i] += a[t] || 0; }); });
+    return c;
+  }
+  function unplacedOf(pf) { const p = placedTotals(pf); return ANIMALS.map((t, i) => pf.animals[t] - p[i]); }
+  const unplacedCount = (pf) => sum(unplacedOf(pf).map((x) => Math.max(0, x)));
+
+  function removeFromUnit(pf, u, i, n) {
+    const t = ANIMALS[i];
+    while (n > 0) {
+      const cells = u.cells.map(([r, c]) => pf.grid[r][c]).filter((cell) => cell.a && cell.a[t] > 0)
+        .sort((x, y) => y.a[t] - x.a[t]);
+      if (!cells.length) return;
+      cells[0].a[t]--; if (!cells[0].a[t]) delete cells[0].a[t];
+      n--;
+    }
+  }
+  function fillUnit(pf, u, take) {
+    ANIMALS.forEach((t, i) => {
+      for (let n = take[i]; n > 0; n--) {
+        const cells = u.cells.map(([r, c]) => pf.grid[r][c]);
+        const total = (cell) => sum(ANIMALS.map((x) => (cell.a && cell.a[x]) || 0));
+        const cell = cells.reduce((m, x) => (total(x) < total(m) ? x : m), cells[0]);
+        const a = cellA(cell); a[t] = (a[t] || 0) + 1;
+      }
+    });
+  }
+
+  // The largest valid part of a holding's content (one type, capacity...).
+  function unitValidTake(u, cont) {
+    const present = [0, 1, 2, 3].filter((i) => cont[i] > 0).sort((a, b) => cont[b] - cont[a]);
+    if (u.mode === 'each') return cont.map((x, i) => Math.min(x, u.caps[i]));
+    const out = [0, 0, 0, 0];
+    const allowed = present.filter((i) => u.caps[i] > 0);
+    if (!allowed.length) return out;
+    if (u.mode === 'hayrick' && allowed.length >= 2) {
+      const [a, b] = allowed;
+      const two = Math.min(cont[a], u.small) + Math.min(cont[b], u.small);
+      if (two > Math.min(cont[a], u.big)) { out[a] = Math.min(cont[a], u.small); out[b] = Math.min(cont[b], u.small); return out; }
+    }
+    const t = allowed[0];
+    out[t] = Math.min(cont[t], u.mode === 'hayrick' ? u.big : u.caps[t]);
+    return out;
+  }
+
+  function capRuleText(u) {
+    if (u.mode === 'each') return `up to ${u.caps[0]} of each type`;
+    if (u.mode === 'hayrick') return `up to ${u.big} of one type, or ${u.small} each of two types`;
+    const types = ANIMALS.filter((t, i) => u.caps[i] > 0);
+    if (types.length === 4) return `up to ${u.caps[0]} animals of one type`;
+    return types.map((t) => `up to ${u.caps[ANIMALS.indexOf(t)]} ${t}`).join(' or ');
+  }
+
+  // Room left in a holding for type i, given what it holds now.
+  function spareFor(u, cont, i) {
+    if (!u.caps[i]) return 0;
+    const others = [0, 1, 2, 3].filter((j) => j !== i && cont[j] > 0);
+    if (u.mode === 'each') return u.caps[i] - cont[i];
+    if (u.mode === 'hayrick') {
+      if (!others.length) return u.big - cont[i];
+      if (others.length === 1 && cont[others[0]] <= u.small) return Math.max(0, u.small - cont[i]);
+      return 0;
+    }
+    return others.length ? 0 : u.caps[i] - cont[i];
+  }
+
+  function greedyPlace(pf, units, un) {
+    const order = [0, 1, 2, 3].filter((i) => un[i] > 0).sort((a, b) => un[b] - un[a]);
+    order.forEach((i) => {
+      for (let guard = 0; un[i] > 0 && guard < 50; guard++) {
+        const cands = units.map((u) => ({ u, cont: unitContent(pf, u) })).map((x) => Object.assign(x, { spare: spareFor(x.u, x.cont, i) }))
+          .filter((x) => x.spare > 0);
+        if (!cands.length) return;
+        const rank = (x) => (x.u.noScore ? 2 : 0) + (x.cont[i] > 0 ? 0 : 1);
+        cands.sort((a, b) => rank(a) - rank(b)
+          || ((a.spare >= un[i]) === (b.spare >= un[i]) ? (a.spare >= un[i] ? a.spare - b.spare : b.spare - a.spare) : (a.spare >= un[i] ? -1 : 1)));
+        const x = cands[0]; const k = Math.min(x.spare, un[i]);
+        const take = [0, 0, 0, 0]; take[i] = k;
+        fillUnit(pf, x.u, take); un[i] -= k;
+      }
+    });
+  }
+
+  // Make the layout valid, then put unplaced animals on the farm. Animals are
+  // rearranged only when that houses every animal. opts.lock: cells to keep.
+  function settleAnimals(s, opts) {
+    const pf = s.pf; if (!pf) return;
+    opts = opts || {};
+    const an = analyzeFarm(s);
+    for (let r = 0; r < 3; r++) for (let c = 0; c < an.W; c++) if (an.unitOf[r][c] < 0 && pf.grid[r][c].a) pf.grid[r][c].a = {};
+    an.units.forEach((u) => {
+      const cont = unitContent(pf, u); const ok = unitValidTake(u, cont);
+      cont.forEach((x, i) => { if (x > ok[i]) removeFromUnit(pf, u, i, x - ok[i]); });
+    });
+    unplacedOf(pf).forEach((x, i) => {
+      let n = -x;
+      if (n <= 0) return;
+      const holders = an.units.filter((u) => unitContent(pf, u)[i] > 0)
+        .sort((a, b) => (b.noScore ? 1 : 0) - (a.noScore ? 1 : 0) || unitContent(pf, a)[i] - unitContent(pf, b)[i]);
+      for (const u of holders) { if (n <= 0) break; const k = Math.min(n, unitContent(pf, u)[i]); removeFromUnit(pf, u, i, k); n -= k; }
+    });
+    const locked = (u) => !!opts.lock && u.cells.some(([r, c]) => opts.lock.some(([lr, lc]) => lr === r && lc === c));
+    const free = an.units.filter((u) => !locked(u));
+    let un = unplacedOf(pf);
+    if (sum(un.map((x) => Math.max(0, x))) > 0) greedyPlace(pf, free, un.map((x) => Math.max(0, x)));
+    un = unplacedOf(pf);
+    if (sum(un.map((x) => Math.max(0, x))) > 0) {
+      const lockedCont = [0, 0, 0, 0];
+      an.units.filter(locked).forEach((u) => unitContent(pf, u).forEach((x, i) => { lockedCont[i] += x; }));
+      const need = ANIMALS.map((t, i) => Math.max(0, pf.animals[t] - lockedCont[i]));
+      const ordered = free.slice().sort((a, b) => (a.noScore ? 1 : 0) - (b.noScore ? 1 : 0));
+      const sol = solveAssign(ordered, need);
+      if (sol.housed === sum(need)) {
+        ordered.forEach((u) => u.cells.forEach(([r, c]) => { pf.grid[r][c].a = {}; }));
+        ordered.forEach((u, k) => fillUnit(pf, u, sol.assign[k]));
+        if (!opts.quiet) log(s, 'player', 'Your animals are rearranged to make room.');
+      }
+    }
+  }
+
+  // Rearrange every animal for the best fit.
+  function pfAutoArrange(s) {
+    const pf = s.pf; const an = analyzeFarm(s);
+    const ordered = an.units.slice().sort((a, b) => (a.noScore ? 1 : 0) - (b.noScore ? 1 : 0));
+    const sol = solveAssign(ordered, ANIMALS.map((t) => pf.animals[t]));
+    pf.grid.flat().forEach((cell) => { cell.a = {}; });
+    ordered.forEach((u, k) => fillUnit(pf, u, sol.assign[k]));
+    log(s, 'player', 'You rearrange your animals.');
+    checkCapacity(s);
+  }
+
+  // The holding that contains space (r, c), with its current animals.
+  function holdingAt(s, r, c) {
+    const an = analyzeFarm(s); const ui = an.unitOf[r][c];
+    if (ui < 0) return null;
+    const u = an.units[ui];
+    const cont = unitContent(s.pf, u);
+    return { unit: u, content: cont, rule: capRuleText(u), contentText: animalsText(cont) };
+  }
+
+  function animalsText(arr) {
+    const parts = ANIMALS.map((t, i) => (arr[i] ? plural(arr[i], t) : null)).filter(Boolean);
+    return parts.length ? parts.join(', ') : 'no animals';
+  }
+
+  // The player sets the animals in one holding. Animals of that type are
+  // taken from elsewhere on the farm if needed; animals moved out are placed
+  // in free room elsewhere.
+  function pfSetHolding(s, r, c, want) {
+    const pf = s.pf; const h = holdingAt(s, r, c);
+    if (!h) throw new Error('This space cannot hold animals.');
+    const u = h.unit;
+    const w = ANIMALS.map((t) => Math.max(0, Math.floor(+(want[t] || 0))));
+    const ok = unitValidTake(u, w);
+    if (ok.some((x, i) => x !== w[i])) throw new Error(`This ${u.kind === 'pasture' ? 'pasture' : 'holding'} can take ${capRuleText(u)}.`);
+    ANIMALS.forEach((t, i) => { if (w[i] > pf.animals[t]) throw new Error(`You have only ${plural(pf.animals[t], t)}.`); });
+    u.cells.forEach(([rr, cc]) => { pf.grid[rr][cc].a = {}; });
+    const an = analyzeFarm(s); const self = an.unitOf[r][c];
+    const un = unplacedOf(pf);
+    ANIMALS.forEach((t, i) => {
+      let n = w[i] - un[i];
+      if (n <= 0) return;
+      const holders = an.units.filter((x, k) => k !== self && unitContent(pf, x)[i] > 0)
+        .sort((a, b) => unitContent(pf, a)[i] - unitContent(pf, b)[i]);
+      for (const x of holders) { if (n <= 0) break; const k = Math.min(n, unitContent(pf, x)[i]); removeFromUnit(pf, x, i, k); n -= k; }
+    });
+    fillUnit(pf, u, w);
+    settleAnimals(s, { lock: u.cells });
+    log(s, 'player', `You move animals: ${u.label} now holds ${animalsText(w)}.`);
+    checkCapacity(s);
+  }
+
   // ---- Tasks -------------------------------------------------------
   function pushTask(s, t, front) {
     const task = Object.assign({ placed: [], paid: 0 }, t);
@@ -1487,10 +1725,20 @@
   // Run after the task queue changes. Checks capacity, then lets play continue.
   function afterTasks(s) {
     const pf = s.pf;
-    if (pf.tasks.length) return;
-    if (!pfFit(s).fits) { pushTask(s, { kind: 'release', label: 'Return animals' }); return; }
-    const after = pf.after; pf.after = null;
-    if (after === 'turn') { s.turn.placed.player++; nextTurn(s); } else if (after === 'extra') advanceExtra(s);
+    for (let guard = 0; guard < 10; guard++) {
+      if (pf.tasks.length) return;
+      settleAnimals(s);
+      if (unplacedCount(pf) > 0) { pushTask(s, { kind: 'release', label: 'Return animals' }); return; }
+      const after = pf.after; pf.after = null;
+      if (after === 'turn') { s.turn.placed.player++; nextTurn(s); return; }
+      if (after === 'extra') { advanceExtra(s); return; }
+      if (after === 'breed2') { pf.after = 'carver'; pfBreedOnce(s, 'Breeding Station (extra breeding)'); continue; }
+      if (after === 'carver') {
+        if (owns(s, 'player', 'stoneCarver') && pf.res.stone > 0) pushTask(s, { kind: 'carver', label: 'Stone Carver' });
+        continue;
+      }
+      return;
+    }
   }
   function finishTask(s) { s.pf.tasks.shift(); afterTasks(s); }
   function checkCapacity(s) { if (s.pf && !s.pf.tasks.length) afterTasks(s); }
@@ -1524,6 +1772,11 @@
     }
     if (t.kind === 'stables') return cellsOf(pf).filter((x) => x.cell.b && x.cell.b.kind === 'stall').map(({ r, c }) => ({ r, c }));
     if (t.kind === 'troughs') return cellsOf(pf).filter((x) => !x.cell.t).map(({ r, c }) => ({ r, c }));
+    if (t.kind === 'move') {
+      const movable = (b) => !!b && (b.kind === 'stall' || b.kind === 'stable' || b.id === 'cowStall' || b.id === 'pigStall');
+      if (!t.from) return cellsOf(pf).filter((x) => (t.what === 'stall' ? movable(x.cell.b) : x.cell.t)).map(({ r, c }) => ({ r, c }));
+      return cellsOf(pf).filter((x) => (t.what === 'stall' ? !x.cell.b : !x.cell.t)).map(({ r, c }) => ({ r, c }));
+    }
     return out;
   }
 
@@ -1554,6 +1807,10 @@
 
   // Player taps an edge while a border task is active.
   function pfEdge(s, kind, r, c) {
+    pfEdgeInner(s, kind, r, c);
+    settleAnimals(s);
+  }
+  function pfEdgeInner(s, kind, r, c) {
     const pf = s.pf; const t = pf.tasks[0];
     if (!t || t.kind !== 'borders') throw new Error('Tap edges only while placing borders.');
     const arr = kind === 'h' ? pf.h : pf.v;
@@ -1580,6 +1837,10 @@
 
   // Player taps a farm space while a task is active.
   function pfCell(s, r, c) {
+    pfCellInner(s, r, c);
+    settleAnimals(s);
+  }
+  function pfCellInner(s, r, c) {
     const pf = s.pf; const t = pf.tasks[0];
     if (!t) throw new Error('No farm task is active. Turn on "Edit farm" to change the farm directly.');
     const cell = pf.grid[r][c];
@@ -1644,6 +1905,17 @@
         if (old && old.kind === 'stall') log(s, 'player', `${bname(t.id)} replaces a stall; the tile returns to the supply.`);
         else if (old && old.kind === 'stable') log(s, 'player', `${bname(t.id)} replaces a stable; the tile returns to the supply as a stall.`);
         else if (old && old.id !== 'cottage') log(s, 'player', `${bname(t.id)} replaces ${bname(old.id)}, which returns to the supply.`);
+        if (t.id === 'organicFarm') organicFarm(s);
+        finishTask(s);
+        return;
+      }
+      case 'move': {
+        if (t.from && t.from.r === r && t.from.c === c) { t.from = null; return; }
+        if (!valid()) throw new Error(t.from ? 'Choose an empty destination.' : `Choose a ${t.what === 'stall' ? 'stall or stable' : 'feeding trough'} to move.`);
+        if (!t.from) { t.from = { r, c }; return; }
+        const src = pf.grid[t.from.r][t.from.c];
+        if (t.what === 'stall') { cell.b = src.b; src.b = null; cell.a = src.a || {}; src.a = {}; } else { cell.t = true; src.t = false; }
+        log(s, 'player', `Carpenter: you move a ${t.what === 'stall' ? 'stall' : 'feeding trough'} from row ${t.from.r + 1}, column ${t.from.c + 1} to row ${r + 1}, column ${c + 1}.`);
         finishTask(s);
         return;
       }
@@ -1678,6 +1950,14 @@
         if (!['sheep', 'pig', 'horse'].includes(value) || pf.animals[value] < 1) throw new Error('Choose an animal you have.');
         pf.animals[value]--; pf.animals.cow++;
         log(s, 'player', `Cattle Farm: you trade 1 ${value} for 1 cow.`); finishTask(s); return;
+      case 'newborn': {
+        const sub = String(value).split(',').filter(Boolean);
+        if (!t.options.some((o) => o.join(',') === sub.join(','))) throw new Error('Choose one of the listed combinations.');
+        pf.tasks.shift();
+        applyNewborns(s, sub, t.cand, t.why);
+        afterTasks(s);
+        return;
+      }
       case 'carver':
         if (pf.res.stone < 1) throw new Error('You have no stone.');
         pf.res.stone--; pf.stoneCarver++;
@@ -1787,11 +2067,23 @@
         break;
       }
       case 'release': {
-        const fit = pfFit(s);
-        info.text = fit.fits ? 'All your animals fit now.' : `Your farm can hold ${fit.housed} of your ${fit.total} animals. Return ${plural(fit.over, 'animal')} to the general supply with the − buttons, or build more room in Edit farm mode.`;
-        info.canDone = fit.fits; info.blocker = 'Your animals do not fit yet.';
+        const un = unplacedOf(pf); const n = unplacedCount(pf);
+        info.text = !n ? 'All your animals are on your farm now.'
+          : `There is no room for ${animalsText(un.map((x) => Math.max(0, x)))}. Return animals to the general supply with the − buttons. You can also tap a pasture or building to change which animals it holds.`;
+        info.canDone = !n; info.blocker = 'Some animals have no room yet.';
         break;
       }
+      case 'move':
+        info.text = t.from
+          ? `Now tap the space you moved it to. Tap the selected space again to choose a different ${t.what === 'stall' ? 'stall' : 'trough'}.`
+          : `Tap the ${t.what === 'stall' ? 'stall or stable' : 'feeding trough'} you moved.`;
+        info.doneLabel = 'Cancel';
+        break;
+      case 'newborn':
+        info.text = 'Your farm does not have room for every newborn. Choose which to keep.';
+        info.options = t.options.map((o) => ({ value: o.join(','), label: `Keep ${o.length ? '1 ' + o.join(' and 1 ') : 'none'}` }));
+        info.canDone = false; info.blocker = 'Choose the newborns to keep.';
+        break;
       case 'adjust':
         info.text = t.text || 'Use the + and − buttons to record the change.';
         break;
@@ -1869,11 +2161,22 @@
         pushTask(s, bordersTask(`${name}: place 2 borders for free`, 2, null, 2));
         pushTask(s, troughsTask(`${name}: you may pay ${pfSawmill(s) ? 1 : 2} wood for 1 feeding trough`, 0, { wood: pfSawmill(s) ? 1 : 2 }, 1));
         break;
-      case 'organicFarm':
-        pushTask(s, { kind: 'adjust', label: `${name}: extra animals`, text: 'Each pasture with exactly 1 animal gains 1 more of that type. Add those animals with the + buttons, then press Done.' });
-        break;
       default: break;
     }
+  }
+
+  function organicFarm(s) {
+    const pf = s.pf; settleAnimals(s, { quiet: true });
+    const an = analyzeFarm(s); const gained = [];
+    an.pastures.forEach((p) => {
+      const u = an.units[an.unitOf[p.cells[0][0]][p.cells[0][1]]];
+      const cont = unitContent(pf, u);
+      if (sum(cont) !== 1) return;
+      const i = cont.findIndex((x) => x === 1); const t = ANIMALS[i];
+      const take = [0, 0, 0, 0]; take[i] = 1;
+      fillUnit(pf, u, take); pf.animals[t]++; gained.push(t);
+    });
+    log(s, 'player', `Organic Farm: ${gained.length ? `you gain 1 ${gained.join(', 1 ')} (pastures with exactly 1 animal)` : 'no pasture holds exactly 1 animal'}.`);
   }
 
   // ---- Player abilities usable at any time ---------------------------
@@ -1896,6 +2199,7 @@
         if (pf.animals[x] < 1 || pf.animals[y] < 1) throw new Error('You do not have those animals.');
         pf.animals[x]--; pf.animals[y]--; pf.animals[z]++;
         log(s, 'player', `Animal Trader: you trade 1 ${x} and 1 ${y} for 1 ${z}.`);
+        settleAnimals(s);
         checkCapacity(s);
         return;
       }
@@ -1906,6 +2210,12 @@
         if (!cellsOf(pf).some((c) => c.cell.t && !c.cell.b)) throw new Error('You have no feeding trough outside a building.');
         pushTask(s, { kind: 'stall', firm: true, cost: { stone: 2 }, label: 'Building Firm: replace a feeding trough with a stall' });
         return;
+      case 'carpenterStall': case 'carpenterTrough': {
+        if (!owns(s, 'player', 'carpenter')) throw new Error('You do not own the Carpenter.');
+        const item = what === 'carpenterStall' ? 'stall' : 'trough';
+        pushTask(s, { kind: 'move', what: item, from: null, label: `Carpenter: move a ${item === 'stall' ? 'stall or stable' : 'feeding trough'}` });
+        return;
+      }
       case 'assemblyHall':
         if (!owns(s, 'player', 'assemblyHall')) throw new Error('You do not own the Assembly Hall.');
         if (pf.borders < 2) throw new Error('You need 2 unused borders: 1 to give and 1 to build.');
@@ -1917,33 +2227,60 @@
     }
   }
 
-  function pfBreed(s, label) {
+  // Newborn combinations that fit, keeping only the largest ones
+  // (no other fitting combination contains them).
+  function newbornOptions(s) {
     const pf = s.pf; const min = owns(s, 'player', 'fertilityCenter') ? 1 : 2;
     const cand = ANIMALS.filter((t) => pf.animals[t] >= min);
     const an = analyzeFarm(s);
     const base = pfFit(s, pf.animals, { an, breeding: true }).housed;
-    let best = []; let bestPts = -Infinity;
+    const fits = [];
     for (let mask = 0; mask < (1 << cand.length); mask++) {
       const sub = cand.filter((t, i) => mask & (1 << i));
       const counts = Object.assign({}, pf.animals); sub.forEach((t) => { counts[t]++; });
-      if (pfFit(s, counts, { an, breeding: true }).housed - base < sub.length) continue;
-      const pts = animalPoints(counts);
-      if (pts > bestPts || (pts === bestPts && sub.length > best.length)) { bestPts = pts; best = sub; }
+      if (pfFit(s, counts, { an, breeding: true }).housed - base >= sub.length) fits.push(sub);
     }
-    best.forEach((t) => { pf.animals[t]++; });
-    const lost = cand.filter((t) => !best.includes(t));
-    log(s, 'player', `${label}: ${best.length ? `you gain 1 ${best.join(', 1 ')}` : 'no newborns'}${lost.length ? ` (no room for a newborn ${lost.join(' or ')})` : ''}.`);
-    return best;
+    const maximal = fits.filter((a) => !fits.some((b) => b.length > a.length && a.every((t) => b.includes(t))));
+    return { cand, options: maximal };
+  }
+
+  function pfBreedOnce(s, label) {
+    const { cand, options } = newbornOptions(s);
+    if (options.length <= 1) { applyNewborns(s, options[0] || [], cand, label); return; }
+    pushTask(s, { kind: 'newborn', label: `${label}: choose the newborns to keep`, options, cand, why: label });
+  }
+
+  function applyNewborns(s, sub, cand, label) {
+    const pf = s.pf;
+    sub.forEach((t) => { pf.animals[t]++; });
+    const lost = cand.filter((t) => !sub.includes(t));
+    log(s, 'player', `${label}: ${sub.length ? `you gain 1 ${sub.join(', 1 ')}` : 'no newborns'}${lost.length ? ` (no room for a newborn ${lost.join(' or ')})` : ''}.`);
+    if (s.lastBreeding && s.lastBreeding.round === s.round) (s.lastBreeding.playerBorn = s.lastBreeding.playerBorn || []).push(...sub);
+    if (owns(s, 'player', 'ranch')) {
+      sub.filter((t) => t === 'horse').forEach(() => pushTask(s, bordersTask('Ranch: place 1 border for free for the newborn horse', 1, null, 1)));
+    }
+    settleAnimals(s, { quiet: true });
+  }
+
+  function pfBreedStart(s) {
+    s.lastBreeding.playerBorn = [];
+    s.pf.after = s.round === ROUNDS && owns(s, 'player', 'breedingStation') ? 'breed2' : 'carver';
+    pfBreedOnce(s, 'Your breeding');
+    afterTasks(s);
   }
 
   // ---- Edit mode: direct corrections to the recorded farm ------------
   function pfEditEdge(s, kind, r, c) {
     const pf = s.pf; const arr = kind === 'h' ? pf.h : pf.v;
-    if (arr[r][c]) { arr[r][c] = false; pf.borders++; return; }
-    arr[r][c] = true; pf.borders = Math.max(0, pf.borders - 1);
+    if (arr[r][c]) { arr[r][c] = false; pf.borders++; } else { arr[r][c] = true; pf.borders = Math.max(0, pf.borders - 1); }
+    settleAnimals(s);
   }
 
   function pfEditCell(s, r, c, change) {
+    pfEditCellInner(s, r, c, change);
+    settleAnimals(s);
+  }
+  function pfEditCellInner(s, r, c, change) {
     const pf = s.pf; const cell = pf.grid[r][c];
     if ('trough' in change && change.trough !== cell.t) {
       cell.t = !!change.trough;
@@ -1988,6 +2325,7 @@
     pf.v.forEach((row) => row.splice(outer, 1));
     pf.cols.splice(c, 1);
     pf.expansions--; pf.borders += back; s.supply.expansions++;
+    settleAnimals(s);
   }
 
   function pfAnimal(s, t, delta) {
@@ -1996,6 +2334,7 @@
     if (v === pf.animals[t]) return;
     const d = v - pf.animals[t]; pf.animals[t] = v;
     log(s, 'player', d < 0 ? `You return ${plural(-d, t)} to the general supply.` : `Correction: you add ${plural(d, t)}.`);
+    settleAnimals(s);
   }
 
   // Start recording the farm in a game that began without it.
@@ -2049,7 +2388,8 @@
     goodsText, fmt, costText, bname,
     // Player farm record
     HOLD, newPlayerFarm, analyzeFarm, maxHoused, pfFit, pfScore, taskInfo, taskSpots, edgeClosed, pfBordersBuilt,
-    pfEdge, pfCell, pfPick, pfDone, pfBuildable, pfPayOptions, pfAbility, pfBreed,
+    pfEdge, pfCell, pfPick, pfDone, pfBuildable, pfPayOptions, pfAbility, newbornOptions,
     pfEditEdge, pfEditCell, pfEditExpansion, pfAnimal, startFarmRecord, pfBusy,
+    settleAnimals, solveAssign, unitValidTake, holdingAt, pfSetHolding, pfAutoArrange, unplacedOf, animalsText,
   };
 });

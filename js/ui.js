@@ -110,6 +110,7 @@
     const d = load();
     if (!d) return;
     S = d.state; undoStack = d.undo || [];
+    if (S.pf) E.settleAnimals(S, { quiet: true });
     showGame();
   }
 
@@ -477,9 +478,9 @@
     const task = pf.tasks[0]; const edit = farmEditOn();
     const spots = task ? E.taskSpots(S, task) : [];
     const isSpot = (r, c) => spots.some((p) => p.r === r && p.c === c);
-    const placedHere = (r, c) => task && task.placed.some((p) => p.r === r && p.c === c && !p.kind);
+    const placedHere = (r, c) => task && (task.placed.some((p) => p.r === r && p.c === c && !p.kind) || (task.from && task.from.r === r && task.from.c === c));
     const placedEdge = (k, r, c) => task && task.kind === 'borders' && task.placed.some((p) => p.kind === k && p.r === r && p.c === c);
-    const cellTask = task && ['troughs', 'stall', 'stables', 'building'].includes(task.kind);
+    const cellTask = task && ['troughs', 'stall', 'stables', 'building', 'move'].includes(task.kind);
     const edgeTask = task && task.kind === 'borders';
     const pts = {}; sc.buildingList.forEach((x) => { pts[`${x.r},${x.c}`] = x.points; });
     let h = '';
@@ -504,12 +505,17 @@
         const first = u && u.cells[0][0] === r && u.cells[0][1] === c;
         const target = cellTask && isSpot(r, c);
         const fresh = placedHere(r, c);
-        const click = edit || (cellTask && (target || fresh));
+        const click = edit || (cellTask ? (target || fresh) : !!u);
         const cls = ['farm-cell', 'pcell', pf.cols[c] === 'exp' ? 'exp' : '', pi >= 0 ? 'pasture' : '', !an.used[r][c] ? 'unused' : '', target ? 'target' : '', fresh ? 'fresh' : '', click ? 'clickable' : ''].join(' ');
         const style = `grid-row:${2 * r + 2};grid-column:${2 * c + 2};${pi >= 0 ? `background:${PASTURE_TINTS[pi % PASTURE_TINTS.length]}` : ''}`;
-        const cap = first && u && !cell.b ? `<span class="cap-badge" title="${esc(u.label)}">${esc(u.kind === 'pasture' ? 'Pasture: ' + u.caps[0] : capLabel(u))}</span>` : '';
-        h += `<div class="${cls}" style="${style}" ${click ? `data-cell="${r},${c}" role="button" tabindex="0"` : ''}>
-          ${pfTileHtml(cell.b, pts[`${r},${c}`], u && cell.b ? capLabel(u) : '')}${cell.t ? icon('trough', 'trough') : ''}${cap}</div>`;
+        const held = u && first ? E.holdingAt(S, r, c).content.reduce((x, y) => x + y, 0) : 0;
+        const cap = first && u && !cell.b ? `<span class="cap-badge" title="${esc(u.label)}">${esc(u.kind === 'pasture' ? `Pasture ${held}/${u.caps[0]}` : capLabel(u))}</span>` : '';
+        const a = cell.a || {};
+        const herd = E.ANIMALS.filter((t) => a[t] > 0).map((t) => `<span class="herd" title="${a[t]} ${t}">${icon(t)}${a[t]}</span>`).join('');
+        const tip = u ? `${u.label}: ${E.holdingAt(S, r, c).contentText}` : 'Holds no animals';
+        h += `<div class="${cls}" style="${style}" title="${esc(tip)}" ${click ? `data-cell="${r},${c}" role="button" tabindex="0"` : ''}>
+          <div class="cell-main">${pfTileHtml(cell.b, pts[`${r},${c}`], u && cell.b ? capLabel(u) : '')}${cap}</div>
+          <div class="cell-animals">${herd}</div>${cell.t ? icon('trough', 'trough') : ''}</div>`;
       }
     }
     return `<div class="pfarm-wrap"><div class="side-label">Forest side</div><div class="col-labels" style="grid-template-columns:repeat(${W}, 14px 74px) 14px">${pf.cols.map((k, i) => `<span style="grid-column:${2 * i + 2}" class="col-label">${k === 'exp' ? 'Expansion' : 'Farm board'}</span>`).join('')}</div>
@@ -534,7 +540,7 @@
     const fit = sc.fit;
     const fitText = fit.fits
       ? `Your farm can hold all ${fit.total} of your animals.${fit.penned ? ` ${fit.penned.n} ${fit.penned.type} must stay in the Pen and do not score.` : ''}`
-      : `Your farm can hold ${fit.housed} of your ${fit.total} animals. Return ${fit.over} or build more room.`;
+      : `No room on your farm for ${E.animalsText(E.ANIMALS.map((t) => fit.unplaced[t]))}. Return animals or build more room.`;
     const ab = [];
     const busy = pf.tasks.length > 0;
     const abBtn = (id, label) => `<button class="btn btn-small" data-ability="${id}" ${busy ? 'disabled' : ''}>${esc(label)}</button>`;
@@ -542,7 +548,10 @@
     if (E.owns(S, 'player', 'animalTrader')) ab.push(abBtn('animalTrader', 'Animal Trader: trade animals'));
     if (E.owns(S, 'player', 'buildingFirm')) ab.push(abBtn('buildingFirm', 'Building Firm: trough → stall (2 stone)'));
     if (E.owns(S, 'player', 'assemblyHall')) ab.push(abBtn('assemblyHall', 'Assembly Hall: give 1 border, build 1'));
-    if (E.owns(S, 'player', 'carpenter')) ab.push('<span class="small muted">Carpenter: use Edit farm to move stalls and troughs.</span>');
+    if (E.owns(S, 'player', 'carpenter')) {
+      ab.push(abBtn('carpenterStall', 'Carpenter: move a stall'));
+      ab.push(abBtn('carpenterTrough', 'Carpenter: move a trough'));
+    }
     const expCtl = edit ? `<div class="exp-ctl small">Expansions:
         <button class="btn btn-small" data-exp="left,1">Add on left</button><button class="btn btn-small" data-exp="right,1">Add on right</button>
         <button class="btn btn-small" data-exp="left,0">Remove left</button><button class="btn btn-small" data-exp="right,0">Remove right</button></div>` : '';
@@ -561,10 +570,10 @@
         </div></div>
       </div>
       <p class="fit ${fit.fits ? 'ok' : 'over'}">${esc(fitText)}</p>
-      ${ab.length ? `<div class="abilities">${ab.join(' ')}</div>` : ''}
+      <div class="abilities">${ab.join(' ')}<button class="btn btn-small" id="btnArrange" ${busy && !(task && task.kind === 'release') ? 'disabled' : ''} title="Let the app place all your animals for the best fit">Arrange animals automatically</button></div>
       ${farmGridHtml(sc)}
       ${expCtl}
-      <p class="farm-legend">${edit ? 'Edit farm is on: tap an edge to add or remove a border, or tap a space to change its trough or building. Changes here cost nothing.' : 'Yellow edges are borders; brown edges are building walls. Lighter green areas are fully enclosed pastures.'}
+      <p class="farm-legend">${edit ? 'Edit farm is on: tap an edge to add or remove a border, or tap a space to change its trough or building. Changes here cost nothing.' : 'Tap a pasture or building to change which animals are in it. Yellow edges are borders; brown edges are building walls. Lighter green areas are fully enclosed pastures.'}
         Built borders: ${E.pfBordersBuilt(pf)}.${pf.flags.barnPending ? ' Barn: your next stall becomes a stable.' : ''}${pf.flags.cluster ? ' Cottage Extension: new buildings must touch an existing building.' : ''}</p>
       <table class="score-table">
         <tr><td>Animals${fit.penned ? ` (${fit.penned.n} in the Pen do not score)` : ''}</td><td>${fmt(sc.animals)}</td></tr>
@@ -579,6 +588,8 @@
       const [side, add] = b.dataset.exp.split(',');
       commit(() => E.pfEditExpansion(S, side, add === '1'));
     }));
+    const arr = $('btnArrange');
+    if (arr) arr.addEventListener('click', () => commit(() => E.pfAutoArrange(S)));
     el.querySelectorAll('[data-ability]').forEach((b) => b.addEventListener('click', () => {
       if (b.dataset.ability === 'animalTrader') return traderDialog();
       commit(() => E.pfAbility(S, b.dataset.ability));
@@ -594,9 +605,35 @@
     }));
     el.querySelectorAll('[data-cell]').forEach((n) => act(n, () => {
       const [r, c] = n.dataset.cell.split(',').map(Number);
+      const t = S.pf.tasks[0];
       if (farmEditOn()) editCellDialog(r, c);
-      else commit(() => E.pfCell(S, r, c));
+      else if (t && ['troughs', 'stall', 'stables', 'building', 'move'].includes(t.kind)) commit(() => E.pfCell(S, r, c));
+      else holdingDialog(r, c);
     }));
+  }
+
+  function holdingDialog(r, c) {
+    const h = E.holdingAt(S, r, c);
+    if (!h) return;
+    const u = h.unit; const pf = S.pf;
+    const allowed = E.ANIMALS.filter((t, i) => u.caps[i] > 0);
+    const owned = E.ANIMALS.filter((t) => pf.animals[t] > 0).map((t) => `${pf.animals[t]} ${t}`).join(', ') || 'no animals';
+    openDialog(`<h2>${esc(u.label)}</h2>
+      <p>Holds ${esc(h.rule)}. It holds ${esc(h.contentText)} now.</p>
+      <p class="small muted">You own ${esc(owned)}. Animals you add here come from elsewhere on your farm. Animals you take out go to free room elsewhere, or you return them.</p>
+      <div class="score-opts">
+        ${allowed.map((t) => `<label class="field"><span class="field-name">${icon(t)} ${t}</span><input type="number" class="input" min="0" max="${pf.animals[t]}" data-hold="${t}" value="${h.content[E.ANIMALS.indexOf(t)]}"></label>`).join('')}
+      </div>
+      <div class="dlg-actions"><button class="btn" data-x="cancel">Cancel</button><button class="btn btn-primary" data-x="ok">Save</button></div>`,
+    (root) => {
+      root.querySelector('[data-x=cancel]').addEventListener('click', closeDialog);
+      root.querySelector('[data-x=ok]').addEventListener('click', () => {
+        const want = {};
+        root.querySelectorAll('[data-hold]').forEach((i) => { want[i.dataset.hold] = +i.value || 0; });
+        closeDialog();
+        commit(() => E.pfSetHolding(S, r, c, want));
+      });
+    });
   }
 
   function editCellDialog(r, c) {
@@ -915,7 +952,8 @@
       <p>If you turn on <em>Record my farm</em> at setup (or press <em>Start recording my farm</em>), the app keeps your supply, animals and farm. When you tap an action space, the app adds the goods to your supply. For borders, troughs, stalls, stables, expansions and buildings, it then asks you to tap where you placed them on the farm shown in the app, and it takes the cost from your supply. Play continues when you press <em>Done</em>.</p>
       <ul>
         <li>The app checks that your animals fit: 2 per pasture space, 1 in the Cottage, 3 per stall, 5 per stable, building capacities from the tiles, and ×2 for each feeding trough. An unenclosed trough holds 1 animal. If animals do not fit, it asks you to return some.</li>
-        <li>At breeding, the app adds each newborn your farm has room for.</li>
+        <li>The farm shows which animals are on each space. The app places new animals in free room, and rearranges them only when that is the only way to fit them. Tap a pasture or building to change its animals yourself.</li>
+        <li>At breeding, the app adds each newborn your farm has room for. If there is room for only some, you choose which to keep.</li>
         <li>Your score updates live: animals, animal bonus, buildings and 4 points per fully used expansion.</li>
         <li><em>Edit farm</em> lets you change anything directly, at no cost, to match the table.</li>
       </ul>
@@ -952,5 +990,9 @@
   });
 
   const saved = load();
-  if (saved) { S = saved.state; undoStack = saved.undo || []; showGame(); } else showSetup();
+  if (saved) {
+    S = saved.state; undoStack = saved.undo || [];
+    if (S.pf) E.settleAnimals(S, { quiet: true });
+    showGame();
+  } else showSetup();
 }());

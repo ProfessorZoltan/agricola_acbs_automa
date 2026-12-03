@@ -145,6 +145,7 @@ test('Pen animals do not score', () => {
   s.buildings.pen.owner = 'player';
   pf.grid[0][0].b = { kind: 'special', id: 'pen' };
   pf.animals.sheep = 5;
+  E.settleAnimals(s);
   const sc = E.pfScore(s);
   assert.ok(sc.fit.fits);
   assert.deepStrictEqual(sc.fit.penned, { type: 'sheep', n: 4 });
@@ -182,6 +183,34 @@ function resolveTasks(s, rng) {
   assert.strictEqual(s.pf.tasks.length, 0, 'tasks resolved');
 }
 
+// Every animal is on a space that can hold it, within the holding rules.
+function assertLayout(s) {
+  const pf = s.pf; const an = E.analyzeFarm(s);
+  const placed = { sheep: 0, pig: 0, cow: 0, horse: 0 };
+  pf.grid.forEach((row, r) => row.forEach((cell, c) => {
+    E.ANIMALS.forEach((t) => { placed[t] += (cell.a && cell.a[t]) || 0; });
+    if (cell.a && Object.values(cell.a).some((n) => n > 0)) assert.ok(an.unitOf[r][c] >= 0, 'animals on a space that cannot hold them');
+  }));
+  E.ANIMALS.forEach((t) => assert.strictEqual(placed[t], pf.animals[t], `all ${t} placed`));
+  an.units.forEach((u) => {
+    const h = E.holdingAt(s, u.cells[0][0], u.cells[0][1]);
+    assert.deepStrictEqual(E.unitValidTake(u, h.content), h.content, `valid content in ${u.label}`);
+  });
+}
+
+// Set a random holding to a random valid content, as a player would.
+function fuzzHolding(s, rng) {
+  if (s.pf.tasks.length) return;
+  const an = E.analyzeFarm(s);
+  if (!an.units.length) return;
+  const u = an.units[Math.floor(rng() * an.units.length)];
+  const t = E.ANIMALS[Math.floor(rng() * 4)];
+  const want = { [t]: Math.min(s.pf.animals[t], Math.floor(rng() * 4)) };
+  try { E.pfSetHolding(s, u.cells[0][0], u.cells[0][1], want); } catch (e) { return; }
+  resolveTasks(s, rng);
+  assertLayout(s);
+}
+
 function playRecorded(seed) {
   const rng = E.mulberry32(seed);
   const s = E.newGame({ mode: 'expert', startPlayer: 'random', recordFarm: true }, rng);
@@ -211,7 +240,11 @@ function playRecorded(seed) {
     assert.ok(pf.borders >= 0, 'negative borders');
     assert.strictEqual(pf.borders + E.pfBordersBuilt(pf) >= 9, true);
     assert.ok(s.supply.troughs >= 0 && s.supply.stallTiles >= 0 && s.supply.expansions >= 0, 'negative supply');
-    if (!pf.tasks.length) assert.ok(E.pfFit(s).fits, 'animals fit when no task is open');
+    if (!pf.tasks.length) {
+      assert.ok(E.pfFit(s).fits, 'animals fit when no task is open');
+      assertLayout(s);
+    }
+    if (rng() < 0.15) fuzzHolding(s, rng);
   }
   resolveTasks(s, rng);
   assert.strictEqual(s.phase, 'gameover');
@@ -222,4 +255,87 @@ test('100 random games with the farm recorded finish without errors', () => {
   const totals = [];
   for (let seed = 1; seed <= 100; seed++) totals.push(E.pfScore(playRecorded(seed)).total);
   assert.ok(totals.every((x) => Number.isFinite(x)));
+});
+
+test('animals are shown per holding and can be moved between holdings', () => {
+  const s = game(); const pf = s.pf;
+  // Two 1-space pastures in the top row, separated by a border.
+  pf.h[0][0] = pf.h[0][1] = true; pf.v[0][0] = pf.v[0][1] = pf.v[0][2] = true; pf.h[1][0] = pf.h[1][1] = true;
+  pf.animals.sheep = 2; pf.animals.pig = 2;
+  E.settleAnimals(s);
+  assertLayout(s);
+  const left = E.holdingAt(s, 0, 0); const right = E.holdingAt(s, 0, 1);
+  assert.strictEqual(left.content.filter((x) => x > 0).length, 1, 'one type per pasture');
+  const leftType = E.ANIMALS[left.content.findIndex((x) => x > 0)];
+  const other = leftType === 'sheep' ? 'pig' : 'sheep';
+  E.pfSetHolding(s, 0, 0, { [other]: 2 });
+  assert.strictEqual(E.holdingAt(s, 0, 0).content[E.ANIMALS.indexOf(other)], 2);
+  assert.strictEqual(E.holdingAt(s, 0, 1).content[E.ANIMALS.indexOf(leftType)], 2, 'the moved animals go to the other pasture');
+  assert.throws(() => E.pfSetHolding(s, 0, 0, { sheep: 1, pig: 1 }), /can take/);
+  void right;
+});
+
+test('Organic Farm adds 1 animal to each pasture holding exactly 1', () => {
+  const s = game({ mode: 'advanced', buildings: ['organicFarm', 'stud', 'dogHouse', 'manor'] });
+  const pf = s.pf;
+  pf.h[0][0] = true; pf.v[0][0] = pf.v[0][1] = true; pf.h[1][0] = true;
+  pf.animals.cow = 1; E.settleAnimals(s);
+  assert.strictEqual(E.holdingAt(s, 0, 0).content[2] + E.holdingAt(s, 2, 0).content[2], 1);
+  E.pfSetHolding(s, 0, 0, { cow: 1 });
+  Object.assign(pf.res, { wood: 2, stone: 3, reed: 1 });
+  E.playerTakeSpace(s, 'special1', { building: 'organicFarm' });
+  E.pfCell(s, 1, 1);
+  assert.strictEqual(pf.animals.cow, 2);
+  assert.strictEqual(E.holdingAt(s, 0, 0).content[2], 2);
+});
+
+test('Carpenter moves a stall with its animals', () => {
+  const s = game({ mode: 'advanced', buildings: ['carpenter', 'stud', 'dogHouse', 'manor'] });
+  const pf = s.pf;
+  s.buildings.carpenter.owner = 'player';
+  pf.grid[0][0].b = { kind: 'stall' }; pf.animals.pig = 3; E.settleAnimals(s);
+  assert.strictEqual(E.holdingAt(s, 0, 0).content[1], 3);
+  E.pfAbility(s, 'carpenterStall');
+  E.pfCell(s, 0, 0); E.pfCell(s, 1, 1);
+  assert.strictEqual(pf.grid[1][1].b.kind, 'stall');
+  assert.strictEqual(pf.grid[0][0].b, null);
+  assert.strictEqual(E.holdingAt(s, 1, 1).content[1], 3);
+  assert.strictEqual(pf.tasks.length, 0);
+});
+
+test('the player chooses newborns when there is room for only some', () => {
+  const s = game(); const pf = s.pf;
+  // Stall (3) at (0,0), a 1-space pasture (2) at (0,1), the Cottage (1).
+  pf.grid[0][0].b = { kind: 'stall' };
+  pf.h[0][1] = pf.h[1][1] = true; pf.v[0][2] = true;
+  pf.animals.sheep = 2; pf.animals.pig = 2; pf.animals.horse = 1;
+  E.settleAnimals(s);
+  assertLayout(s);
+  // Room for a 3rd sheep or a 3rd pig, not both.
+  s.phase = 'breeding';
+  E.resolveBreeding(s, E.mulberry32(5));
+  const t = pf.tasks[0];
+  assert.strictEqual(t.kind, 'newborn');
+  assert.strictEqual(t.options.length, 2);
+  E.pfPick(s, 'pig');
+  assert.strictEqual(pf.animals.pig, 3);
+  assert.strictEqual(pf.animals.sheep, 2);
+  assert.strictEqual(pf.tasks.length, 0);
+  assertLayout(s);
+});
+
+test('Breeding Station: Ranch borders come before the extra breeding', () => {
+  const s = game({ mode: 'advanced', buildings: ['breedingStation', 'ranch', 'dogHouse', 'manor'] });
+  const pf = s.pf;
+  s.buildings.breedingStation.owner = 'player'; s.buildings.ranch.owner = 'player';
+  pf.grid[0][0].b = { kind: 'stable' }; pf.animals.horse = 2; E.settleAnimals(s);
+  s.round = 8; s.phase = 'breeding';
+  E.resolveBreeding(s, E.mulberry32(5));
+  assert.strictEqual(pf.animals.horse, 3);
+  assert.strictEqual(pf.tasks[0].kind, 'borders');
+  E.pfDone(s);
+  assert.strictEqual(pf.animals.horse, 4, 'extra breeding after the Ranch border');
+  assert.strictEqual(pf.tasks[0].kind, 'borders');
+  E.pfDone(s);
+  assert.strictEqual(pf.tasks.length, 0);
 });
