@@ -29,11 +29,13 @@ The setup option **Record my farm in the app** is on by default. You can also tu
 - Taking an action space adds its goods and animals to your supply.
 - For borders, feeding troughs, stalls, stables, farm expansions and special buildings, the app asks you to tap where you placed them on the farm shown in the app. It takes the cost from your supply. Play continues when you press **Done**.
 - The special building dialog shows only the buildings you can pay for and place, with the reason for each one you cannot build.
+- The building market shows each cost as resource icons. Buildings you cannot pay for yet are dimmed and marked **Cannot afford yet**.
 - The farm shows which animals are on each space. The app places new animals in free room. It rearranges your animals only when that is the only way to fit them all.
 - Tap a pasture or building to set which animals it holds. Animals you add come from elsewhere on your farm. Animals you take out go to free room elsewhere. **Arrange animals automatically** places every animal for the best fit.
 - If some animals have no room, the app asks you to return animals before play continues.
 - At breeding, the app adds each newborn your farm has room for. If there is room for only some, you choose which to keep.
 - Building effects that gain animals, resources, borders, troughs or expansions create the matching step. Organic Farm adds 1 animal to each pasture that holds exactly 1 animal. Buildings with an effect you can use at any time (Cattle Market, Animal Trader, Building Firm, Assembly Hall, Carpenter) show a button on the farm panel.
+- When the game ends, a note asks you to review where your animals are placed before you press **Final scoring**. Animals in the Pen do not score.
 - Your score updates live and is used for the final result. You can enter a different score from your score pad instead.
 - **Edit farm** changes anything directly, at no cost, so the app matches the table.
 
