@@ -318,3 +318,8 @@ legend { font-family: var(--serif); font-weight: 700; color: var(--wood-dark); p
 .bld-why { font-size: .75rem; color: #9b2c1c; font-weight: 600; }
 .warn { color: #9b2c1c; }
 .dlg-row { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .4rem; }
+
+/* ---------- Strategic bot ---------- */
+.vs-bot .board { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pfarm.bot .edge.fresh { background: #ffe26a; box-shadow: 0 0 0 2px var(--automa); }
+.pfarm.bot .pcell.fresh { box-shadow: 0 0 0 3px var(--automa) inset; }

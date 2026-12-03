@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const E = window.ACBS;
+  const BOT = window.ACBS_BOT;
   const BLD = E.BUILDINGS;
   const SAVE_KEY = 'acbs-edps-companion-v1';
   const GOODS = ['wood', 'stone', 'reed', 'border', 'sheep', 'pig', 'cow', 'horse'];
@@ -15,7 +16,10 @@
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const icon = (name, cls) => `<svg class="icon ${cls || ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const fmt = E.fmt;
-  const whoName = (w) => (w === 'player' ? 'You' : 'Automa');
+  const isBot = () => !!(S && S.bot);
+  const oppName = () => (isBot() ? 'Bot' : 'Automa');
+  const whoName = (w) => (w === 'player' ? 'You' : oppName());
+  const botSide = (fn) => E.asSide('automa', fn);
 
   // ------------------------------------------------------------------
   // Persistence and undo
@@ -70,8 +74,10 @@
 
   function modeValue() { return document.querySelector('input[name=mode]:checked').value; }
   function drawValue() { return document.querySelector('input[name=draw]:checked').value; }
+  function opponentValue() { const el = document.querySelector('input[name=opponent]:checked'); return el ? el.value : 'edps'; }
   function updateSetupVisibility() {
     const need = E.MODES[modeValue()].extraBuildings;
+    $('scoringFieldset').classList.toggle('hidden', opponentValue() === 'bot');
     $('drawFieldset').classList.toggle('hidden', need === 0);
     $('manualPick').classList.toggle('hidden', drawValue() !== 'manual');
     $('pickNeed').textContent = need;
@@ -96,6 +102,7 @@
       playerColor: $('optColor').value,
       autoPlay: $('optAuto').checked,
       recordFarm: $('optFarm').checked,
+      opponent: opponentValue(),
       scoring: {
         expansion: num('scExp', 4), trough: num('scTrough', 1), border: num('scBorder', 0.5),
         unusedResource: num('scRes', 0), unusedBorder: num('scUBorder', 0),
@@ -115,6 +122,13 @@
   }
 
   function showGame() {
+    document.body.classList.toggle('vs-bot', isBot());
+    $('decisionTitle').textContent = isBot() ? 'Bot decision' : 'Automa decision';
+    $('automaTitle').textContent = isBot() ? 'Bot farm' : 'Automa farm';
+    $('editLabel').classList.toggle('hidden', isBot());
+    $('boardNote').textContent = isBot()
+      ? 'The bot plays by the full player rules on its own farm.'
+      : 'The number on each space is its D12 value. Borders to the right of each row decide rolls 9–12.';
     $('setupScreen').classList.add('hidden');
     $('gameScreen').classList.remove('hidden');
     render();
@@ -160,10 +174,10 @@
     let main = ''; let actions = '';
     const workers = `<div class="workers-left">
         <span>${icon('worker', 'w-player')} You: ${E.WORKERS - S.turn.placed.player} left</span>
-        <span>${icon('worker', 'w-automa')} Automa: ${E.WORKERS - S.turn.placed.automa} left</span>
+        <span>${icon('worker', 'w-automa')} ${oppName()}: ${E.WORKERS - S.turn.placed.automa} left</span>
         <span>${icon('start')} Start player: ${whoName(S.roundStarter)}${S.startToken !== S.roundStarter ? ` (next round: ${whoName(S.startToken)})` : ''}</span>
       </div>`;
-    const autoToggle = `<label class="check small"><input type="checkbox" id="chkAuto" ${S.settings.autoPlay ? 'checked' : ''}> Auto-play Automa</label>`;
+    const autoToggle = `<label class="check small"><input type="checkbox" id="chkAuto" ${S.settings.autoPlay ? 'checked' : ''}> Auto-play ${isBot() ? 'the bot' : 'Automa'}</label>`;
     if (E.pfBusy(S)) {
       const tp = taskPrompt();
       p.className = 'card prompt turn-player';
@@ -174,6 +188,9 @@
     if (S.phase === 'work' && who === 'player') {
       main = `<h3>Round ${S.round}: your turn</h3><p>Place a worker on your board, then tap the same action space here.${S.pf ? ' The app adds the goods to your supply and asks where you placed anything new.' : ''}</p>${workers}`;
       actions = autoToggle;
+    } else if ((S.phase === 'work' || S.phase === 'extra') && who === 'automa' && isBot()) {
+      main = `<h3>Round ${S.round}: bot's ${S.phase === 'extra' ? "Steward's Office action" : 'turn'}</h3><p>${rolling ? 'The bot is choosing its action…' : (S.settings.autoPlay ? 'The bot is about to play…' : "Press the button for the bot's turn (or press R).")}</p>${workers}`;
+      actions = `${autoToggle}<button id="btnRoll" class="btn btn-automa btn-big" ${rolling ? 'disabled' : ''}>${icon('worker')} Bot's turn</button>`;
     } else if ((S.phase === 'work' || S.phase === 'extra') && who === 'automa') {
       main = `<h3>Round ${S.round}: Automa's ${S.phase === 'extra' ? "Steward's Office action" : 'turn'}</h3><p>${S.settings.autoPlay ? 'The Automa is rolling…' : 'Roll the D12 for the Automa (or press R).'}</p>${workers}`;
       actions = `${autoToggle}<button id="btnRoll" class="btn btn-automa btn-big" ${rolling ? 'disabled' : ''}>${icon('d12')} Roll D12</button>`;
@@ -188,17 +205,18 @@
       if (E.owns(S, 'player', 'joinery')) extras.push(preBtn('trough', S.pf ? 'Joinery: build a trough' : 'Joinery: I built a trough'));
       if (S.pf && E.owns(S, 'player', 'tradingStation')) extras.push(preBtn('trade', 'Trading Station: trade for an animal'));
       main = `<h3>Round ${S.round}: home and breeding phase</h3>
-        <p>${S.pf ? 'Workers return home. Press the button to breed your animals and the Automa\'s. Each type with 2 or more animals gets 1 newborn if your farm has room for it.' : 'Workers return home. Breed your own animals: each type with 2 or more animals gets 1 newborn, and you must have room for it.'}</p>
+        <p>${S.pf ? `Workers return home. Press the button to breed your animals and the ${isBot() ? "bot's" : "Automa's"}. Each type with 2 or more animals gets 1 newborn if the farm has room for it.` : 'Workers return home. Breed your own animals: each type with 2 or more animals gets 1 newborn, and you must have room for it.'}</p>
         ${extras.length ? `<p class="small">Your before-breeding buildings: ${extras.join(' ')}</p>` : ''}`;
-      actions = `<button id="btnBreed" class="btn btn-primary btn-big">${S.pf ? 'Resolve breeding' : 'Resolve Automa breeding'}</button>`;
+      actions = `<button id="btnBreed" class="btn btn-primary btn-big">${S.pf ? 'Resolve breeding' : `Resolve ${isBot() ? 'bot' : 'Automa'} breeding`}</button>`;
     } else if (S.phase === 'roundEnd') {
       const b = S.lastBreeding;
       const mine = b && b.playerBorn ? ` You: ${b.playerBorn.length ? 'gain 1 ' + b.playerBorn.join(', 1 ') : 'no newborns'}.` : '';
-      main = `<h3>End of round ${S.round}</h3><p>${b ? esc(b.msgs.map((m) => 'Automa ' + m).join(' ') + mine) : ''}</p>`;
+      const opp = b && isBot() ? `Bot: ${b.born && b.born.length ? 'gains 1 ' + b.born.join(', 1 ') : 'no newborns'}.` : (b ? b.msgs.map((m) => 'Automa ' + m).join(' ') : '');
+      main = `<h3>End of round ${S.round}</h3><p>${b ? esc(opp + mine) : ''}</p>`;
       actions = `<button id="btnNextRound" class="btn btn-primary btn-big">Start round ${S.round + 1}</button>`;
     } else if (S.phase === 'gameover') {
       const res = finalPlayerScore() != null ? E.result(S, finalPlayerScore()) : null;
-      main = `<h3>Game over</h3><p>The Automa scores <strong>${fmt(E.automaScore(S).total)}</strong> points.${res ? ' ' + esc(res.text) : ' Enter your score to see who won.'}</p>`;
+      main = `<h3>Game over</h3><p>The ${isBot() ? 'bot' : 'Automa'} scores <strong>${fmt(E.opponentScore(S))}</strong> points.${res ? ' ' + esc(res.text) : ' Enter your score to see who won.'}</p>`;
       actions = '<button id="btnFinal" class="btn btn-primary btn-big">Final scoring</button>';
     }
     p.innerHTML = `<div>${main}</div><div class="prompt-actions">${actions}</div>`;
@@ -208,8 +226,8 @@
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
     on('btnRoll', doAutomaTurn);
     on('btnSkipExtra', () => commit(() => E.playerExtraSkip(S)));
-    on('btnBreed', () => commit(() => E.resolveBreeding(S, Math.random)));
-    on('btnNextRound', () => commit(() => E.nextRound(S)));
+    on('btnBreed', () => commit(() => (isBot() ? BOT.breed(S, Math.random) : E.resolveBreeding(S, Math.random))));
+    on('btnNextRound', () => commit(() => { E.nextRound(S); if (isBot()) BOT.resolvePending(S); }));
     on('btnFinal', showFinal);
     const chk = $('chkAuto');
     if (chk) chk.addEventListener('change', () => { S.settings.autoPlay = chk.checked; save(); render(); scheduleAuto(); });
@@ -228,13 +246,14 @@
   function spaceHtml(sp) {
     const st = S.spaces[sp.id];
     const clickable = !rolling && E.playerCanTake(S, sp.id);
-    const last = S.lastAutoma && S.lastAutoma.slot === sp.id && S.lastAutoma.round === S.round && st.occupant === 'automa';
+    const lastRec = isBot() ? S.lastBot : S.lastAutoma;
+    const last = lastRec && lastRec.slot === sp.id && lastRec.round === S.round && st.occupant === 'automa';
     const cls = ['space', clickable ? 'clickable' : '', st.occupant ? 'occupied' : '', last ? 'last-automa' : ''].join(' ');
     const worker = st.occupant ? `<svg class="worker ${st.occupant}" aria-label="${whoName(st.occupant)}"><use href="#i-worker"/></svg>` : '';
     const isSpecial = sp.id === 'special1' || sp.id === 'special2';
     const title = `${sp.name}: ${sp.desc}${sp.refill ? ' Refill: ' + sp.refill + '.' : ''}`;
     return `<button class="${cls}" data-space="${sp.id}" ${clickable ? '' : 'tabindex="-1"'} title="${esc(title)}">
-      <span class="die-badge">${dieValue(sp.id)}</span>
+      ${isBot() ? '' : `<span class="die-badge">${dieValue(sp.id)}</span>`}
       <span class="space-name">${esc(sp.name)}</span>
       ${isSpecial ? '' : `<span class="space-goods">${goodsHtml(st.goods)}</span>`}
       ${!isSpecial && sp.refill ? `<span class="space-refill">${esc(sp.refill)} per round</span>` : ''}
@@ -272,6 +291,7 @@
         }
         h += spaceHtml(E.SPACES.find((x) => x.row === r && x.col === c));
       }
+      if (isBot()) continue;
       const exp = r === 1 && S.spaces.expand.goods.border ? `${S.borderSupply[r]} + ${S.spaces.expand.goods.border} on Expand` : `${S.borderSupply[r]} in supply`;
       h += `<div class="row-borders" title="Borders counted for row ${r + 1}">
         <span class="small">Row ${r + 1}</span>
@@ -291,8 +311,24 @@
     return E.SPACE_BY_ID[id].name;
   }
 
+  function renderBotDecision(el) {
+    if (rolling) { el.innerHTML = '<p class="muted">The bot is comparing its options…</p>'; return; }
+    const rec = S.lastBot;
+    if (!rec) {
+      el.innerHTML = `<p class="muted">The bot has not acted yet.</p>
+        <p class="small">On its turn the bot tries every action space it can use, including each special building and payment it can afford. For each one it works out where it would place borders, troughs and buildings. It then scores the result: points now, plus the expected value of animals that can still breed, free room, resources and unused borders. It takes the action with the highest value.</p>`;
+      return;
+    }
+    const rows = rec.ranking.map((x, i) => `<tr class="${i === 0 ? 'chosen' : ''}"><td>${esc(x.label)}</td><td>${fmt(Math.round(x.value * 10) / 10)}</td></tr>`).join('');
+    el.innerHTML = `<p class="small muted">Round ${rec.round}${rec.extra ? " · Steward's Office extra action" : ''}</p>
+      <div class="result"><strong>Bot takes ${esc(rec.label)}</strong><ul>${rec.lines.map((m) => `<li>${esc(m.charAt(0).toUpperCase() + m.slice(1))}.</li>`).join('') || '<li>No change to its farm.</li>'}</ul></div>
+      <table class="eval-table"><thead><tr><th>Best options</th><th>Value</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="small muted">Value is the bot's rating of its position after the action, in points: its score, plus estimates for animals that can still breed, free room, resources and unused borders. Its score after this action is ${fmt(rec.score)}.</p>`;
+  }
+
   function renderDecision() {
     const el = $('decision');
+    if (isBot()) { renderBotDecision(el); return; }
     if (rolling) {
       el.innerHTML = `<div class="die-row"><div class="die rolling">${icon('d12')}<span id="rollingFace">?</span></div><span class="muted">Rolling…</span></div>`;
       return;
@@ -340,7 +376,34 @@
     return `<div class="tile special" title="${esc(name)}">${icon('building')}${esc(name)}<span class="pts">${fmt(pts)}</span></div>`;
   }
 
+  function renderBot() {
+    const f = S.bot; const sc = botSide(() => E.pfScore(S));
+    const stat = (k, val, sub) => `<span class="stat" title="${k}">${icon(k)}${val}${sub ? `<span class="sub">${sub}</span>` : ''}</span>`;
+    const fit = sc.fit;
+    $('automa').innerHTML = `
+      <div class="automa-top">
+        <div class="stat-group"><h3>Supply</h3><div class="stats">
+          ${stat('wood', f.res.wood)}${stat('stone', f.res.stone)}${stat('reed', f.res.reed)}${stat('border', f.borders, 'unbuilt')}
+          ${S.startToken === 'automa' ? `<span class="stat" title="Start player marker">${icon('start')}</span>` : ''}
+          ${E.owns(S, 'automa', 'stoneCarver') ? `<span class="stat">Stone Carver: ${f.stoneCarver}</span>` : ''}
+        </div></div>
+        <div class="stat-group"><h3>Animals <span class="muted small">(bonus)</span></h3><div class="stats">
+          ${E.ANIMALS.map((t) => stat(t, f.animals[t], `(${sc.perType[t].bonus > 0 ? '+' : ''}${sc.perType[t].bonus})`)).join('')}
+        </div></div>
+      </div>
+      ${farmGridHtml(sc, 'automa')}
+      <p class="farm-legend">The bot follows the same rules as you: it pays for everything, must house its animals and scores like a player. Highlighted edges and spaces show what it built in its last turn this round. Built borders: ${E.pfBordersBuilt(f)}.${f.flags.barnPending ? ' Barn: its next stall becomes a stable.' : ''}${f.flags.cluster ? ' Cottage Extension: its new buildings must touch an existing building.' : ''}${fit.penned ? ` ${fit.penned.n} ${fit.penned.type} are in the Pen and do not score.` : ''}</p>
+      <table class="score-table">
+        <tr><td>Animals</td><td>${fmt(sc.animals)}</td></tr>
+        <tr><td>Animal bonus</td><td>${fmt(sc.bonus)}</td></tr>
+        <tr><td>Buildings</td><td>${fmt(sc.buildings)}</td></tr>
+        <tr><td>Expansions: ${sc.expansionsUsed} of ${sc.expansionsTotal} fully used, 4 points each</td><td>${fmt(sc.expansions)}</td></tr>
+        <tr class="total"><td>Bot score now</td><td>${fmt(sc.total)}</td></tr>
+      </table>`;
+  }
+
   function renderAutoma() {
+    if (isBot()) { renderBot(); return; }
     const a = S.automa;
     const sc = E.automaScore(S);
     const pts = {};
@@ -391,7 +454,7 @@
     const st = S.buildings[b.id];
     const owner = st.owner;
     const cls = ['bld', b.basic ? 'basic' : '', owner ? 'taken-' + owner : '', opts && opts.pickable ? 'pickable' : ''].join(' ');
-    const chip = owner ? `<span class="chip ${owner}">${owner === 'player' ? 'Yours' : 'Automa'}</span>` : '<span class="chip">Available</span>';
+    const chip = owner ? `<span class="chip ${owner}">${owner === 'player' ? 'Yours' : oppName()}</span>` : '<span class="chip">Available</span>';
     const cost = b.alt ? `${E.costText(b.cost)} or ${b.alt.map(E.costText).join(' or ')}` : E.costText(b.cost);
     let btn = '';
     if (opts && opts.manage) {
@@ -427,7 +490,7 @@
     let h = ''; let round = 0;
     S.log.forEach((l) => {
       if (l.round !== round) { round = l.round; h += `<div class="round-head">Round ${round}</div>`; }
-      const who = l.who === 'automa' ? '<span class="who">Automa</span>' : '';
+      const who = l.who === 'automa' ? `<span class="who">${oppName()}</span>` : '';
       h += `<div class="entry entry-${l.who}">${who}${esc(l.text)}</div>`;
     });
     el.innerHTML = h;
@@ -473,13 +536,20 @@
     if (d) d.addEventListener('click', () => commit(() => E.pfDone(S)));
   }
 
-  function farmGridHtml(sc) {
-    const pf = S.pf; const an = sc.an; const W = pf.grid[0].length;
-    const task = pf.tasks[0]; const edit = farmEditOn();
+  // The farm grid of the player (who = 'player') or of the bot (read-only;
+  // the bot's last changes are highlighted).
+  function farmGridHtml(sc, who) {
+    const bot = who === 'automa';
+    const pf = bot ? S.bot : S.pf; const an = sc.an; const W = pf.grid[0].length;
+    const task = bot ? null : pf.tasks[0]; const edit = !bot && farmEditOn();
     const spots = task ? E.taskSpots(S, task) : [];
     const isSpot = (r, c) => spots.some((p) => p.r === r && p.c === c);
-    const placedHere = (r, c) => task && (task.placed.some((p) => p.r === r && p.c === c && !p.kind) || (task.from && task.from.r === r && task.from.c === c));
-    const placedEdge = (k, r, c) => task && task.kind === 'borders' && task.placed.some((p) => p.kind === k && p.r === r && p.c === c);
+    const lb = bot && S.lastBot && S.lastBot.round === S.round ? S.lastBot : null;
+    const placedHere = (r, c) => (lb ? lb.cells.some(([x, y]) => x === r && y === c)
+      : task && (task.placed.some((p) => p.r === r && p.c === c && !p.kind) || (task.from && task.from.r === r && task.from.c === c)));
+    const placedEdge = (k, r, c) => (lb ? lb.edges.some(([x, y, z]) => x === k && y === r && z === c)
+      : task && task.kind === 'borders' && task.placed.some((p) => p.kind === k && p.r === r && p.c === c));
+    const holding = (r, c) => (bot ? botSide(() => E.holdingAt(S, r, c)) : E.holdingAt(S, r, c));
     const cellTask = task && ['troughs', 'stall', 'stables', 'building', 'move'].includes(task.kind);
     const edgeTask = task && task.kind === 'borders';
     const pts = {}; sc.buildingList.forEach((x) => { pts[`${x.r},${x.c}`] = x.points; });
@@ -488,7 +558,7 @@
       const on = (k === 'h' ? pf.h : pf.v)[r][c];
       const wall = !on && E.edgeClosed(pf, k, r, c);
       const fresh = placedEdge(k, r, c);
-      const click = edit || (edgeTask && (!wall || fresh));
+      const click = !bot && (edit || (edgeTask && (!wall || fresh)));
       const cls = ['edge', k === 'h' ? 'edge-h' : 'edge-v', on ? 'on' : '', wall ? 'wall' : '', fresh ? 'fresh' : '', click ? 'clickable' : ''].join(' ');
       return `<div class="${cls}" style="grid-row:${row};grid-column:${col}" ${click ? `data-edge="${k},${r},${c}" role="button" tabindex="0"` : ''} title="${on ? 'Border' : wall ? 'Building wall' : 'No border'}"></div>`;
     };
@@ -505,21 +575,21 @@
         const first = u && u.cells[0][0] === r && u.cells[0][1] === c;
         const target = cellTask && isSpot(r, c);
         const fresh = placedHere(r, c);
-        const click = edit || (cellTask ? (target || fresh) : !!u);
+        const click = !bot && (edit || (cellTask ? (target || fresh) : !!u));
         const cls = ['farm-cell', 'pcell', pf.cols[c] === 'exp' ? 'exp' : '', pi >= 0 ? 'pasture' : '', !an.used[r][c] ? 'unused' : '', target ? 'target' : '', fresh ? 'fresh' : '', click ? 'clickable' : ''].join(' ');
         const style = `grid-row:${2 * r + 2};grid-column:${2 * c + 2};${pi >= 0 ? `background:${PASTURE_TINTS[pi % PASTURE_TINTS.length]}` : ''}`;
-        const held = u && first ? E.holdingAt(S, r, c).content.reduce((x, y) => x + y, 0) : 0;
+        const held = u && first ? holding(r, c).content.reduce((x, y) => x + y, 0) : 0;
         const cap = first && u && !cell.b ? `<span class="cap-badge" title="${esc(u.label)}">${esc(u.kind === 'pasture' ? `Pasture ${held}/${u.caps[0]}` : capLabel(u))}</span>` : '';
         const a = cell.a || {};
         const herd = E.ANIMALS.filter((t) => a[t] > 0).map((t) => `<span class="herd" title="${a[t]} ${t}">${icon(t)}${a[t]}</span>`).join('');
-        const tip = u ? `${u.label}: ${E.holdingAt(S, r, c).contentText}` : 'Holds no animals';
+        const tip = u ? `${u.label}: ${holding(r, c).contentText}` : 'Holds no animals';
         h += `<div class="${cls}" style="${style}" title="${esc(tip)}" ${click ? `data-cell="${r},${c}" role="button" tabindex="0"` : ''}>
           <div class="cell-main">${pfTileHtml(cell.b, pts[`${r},${c}`], u && cell.b ? capLabel(u) : '')}${cap}</div>
           <div class="cell-animals">${herd}</div>${cell.t ? icon('trough', 'trough') : ''}</div>`;
       }
     }
     return `<div class="pfarm-wrap"><div class="side-label">Forest side</div><div class="col-labels" style="grid-template-columns:repeat(${W}, 14px 74px) 14px">${pf.cols.map((k, i) => `<span style="grid-column:${2 * i + 2}" class="col-label">${k === 'exp' ? 'Expansion' : 'Farm board'}</span>`).join('')}</div>
-      <div class="pfarm" style="grid-template-columns:repeat(${W}, 14px 74px) 14px">${h}</div><div class="side-label">Road side</div></div>`;
+      <div class="pfarm ${bot ? 'bot' : ''}" style="grid-template-columns:repeat(${W}, 14px 74px) 14px">${h}</div><div class="side-label">Road side</div></div>`;
   }
 
   function renderPlayerFarm() {
@@ -571,7 +641,7 @@
       </div>
       <p class="fit ${fit.fits ? 'ok' : 'over'}">${esc(fitText)}</p>
       <div class="abilities">${ab.join(' ')}<button class="btn btn-small" id="btnArrange" ${busy && !(task && task.kind === 'release') ? 'disabled' : ''} title="Let the app place all your animals for the best fit">Arrange animals automatically</button></div>
-      ${farmGridHtml(sc)}
+      ${farmGridHtml(sc, 'player')}
       ${expCtl}
       <p class="farm-legend">${edit ? 'Edit farm is on: tap an edge to add or remove a border, or tap a space to change its trough or building. Changes here cost nothing.' : 'Tap a pasture or building to change which animals are in it. Yellow edges are borders; brown edges are building walls. Lighter green areas are fully enclosed pastures.'}
         Built borders: ${E.pfBordersBuilt(pf)}.${pf.flags.barnPending ? ' Barn: your next stall becomes a stable.' : ''}${pf.flags.cluster ? ' Cottage Extension: new buildings must touch an existing building.' : ''}</p>
@@ -697,6 +767,11 @@
     clearTimeout(autoTimer);
     rolling = true;
     render();
+    if (isBot()) {
+      // Let the browser draw the "thinking" state before the bot computes.
+      setTimeout(() => { rolling = false; commit(() => BOT.takeTurn(S, Math.random, 'automa')); }, 60);
+      return;
+    }
     let n = 0;
     const spin = setInterval(() => {
       const f = $('rollingFace');
@@ -864,8 +939,31 @@
     return S.pf ? E.pfScore(S).total : null;
   }
 
-  function showFinal() {
+  function opponentScoreHtml() {
+    if (isBot()) {
+      const b = botSide(() => E.pfScore(S));
+      return `<table class="score-table">
+          ${E.ANIMALS.map((t) => `<tr><td>${icon(t)} ${t} (${b.perType[t].count}${b.perType[t].scored !== b.perType[t].count ? `, ${b.perType[t].scored} scored` : ''})</td><td>${b.perType[t].scored}</td></tr>`).join('')}
+          <tr><td>Animal bonus</td><td>${fmt(b.bonus)}</td></tr>
+          <tr><td>Buildings</td><td>${fmt(b.buildings)}</td></tr>
+          <tr><td>Fully used expansions (${b.expansionsUsed})</td><td>${fmt(b.expansions)}</td></tr>
+          <tr class="total"><td>Total</td><td>${fmt(b.total)}</td></tr>
+        </table>`;
+    }
     const sc = E.automaScore(S);
+    return `<table class="score-table">
+          ${E.ANIMALS.map((t) => `<tr><td>${icon(t)} ${t} (${sc.perType[t].count})</td><td>${sc.perType[t].count}</td></tr>`).join('')}
+          <tr><td>Animal bonus</td><td>${fmt(sc.bonus)}</td></tr>
+          <tr><td>Buildings</td><td>${fmt(sc.buildings)}</td></tr>
+          <tr><td>Expansions</td><td>${fmt(sc.expansions)}</td></tr>
+          <tr><td>Feeding troughs</td><td>${fmt(sc.troughs)}</td></tr>
+          <tr><td>Built borders</td><td>${fmt(sc.borders)}</td></tr>
+          ${sc.unused ? `<tr><td>Unused resources and borders</td><td>${fmt(sc.unused)}</td></tr>` : ''}
+          <tr class="total"><td>Total</td><td>${fmt(sc.total)}</td></tr>
+        </table>`;
+  }
+
+  function showFinal() {
     const draw = () => {
       const fs = finalPlayerScore();
       const res = fs != null ? E.result(S, fs) : null;
@@ -888,17 +986,8 @@
       openDialog(`<h2>Final scoring</h2>
         <div class="gameover-score">
           <div>
-            <h3>Automa</h3>
-            <table class="score-table">
-              ${E.ANIMALS.map((t) => `<tr><td>${icon(t)} ${t} (${sc.perType[t].count})</td><td>${sc.perType[t].count}</td></tr>`).join('')}
-              <tr><td>Animal bonus</td><td>${fmt(sc.bonus)}</td></tr>
-              <tr><td>Buildings</td><td>${fmt(sc.buildings)}</td></tr>
-              <tr><td>Expansions</td><td>${fmt(sc.expansions)}</td></tr>
-              <tr><td>Feeding troughs</td><td>${fmt(sc.troughs)}</td></tr>
-              <tr><td>Built borders</td><td>${fmt(sc.borders)}</td></tr>
-              ${sc.unused ? `<tr><td>Unused resources and borders</td><td>${fmt(sc.unused)}</td></tr>` : ''}
-              <tr class="total"><td>Total</td><td>${fmt(sc.total)}</td></tr>
-            </table>
+            <h3>${isBot() ? 'Bot' : 'Automa'}</h3>
+            ${opponentScoreHtml()}
           </div>
           <div>
             <h3>You</h3>
@@ -957,6 +1046,14 @@
         <li>Your score updates live: animals, animal bonus, buildings and 4 points per fully used expansion.</li>
         <li><em>Edit farm</em> lets you change anything directly, at no cost, to match the table.</li>
       </ul>
+      <h3>Playing against the strategic bot</h3>
+      <p>Choose <em>Strategic bot</em> at setup to play against a computer player instead of the Automa. The bot uses the same rules as you. It pays for its borders, troughs, stalls and buildings, places them on real spaces of its own farm, must house its animals and returns those it has no room for. It scores like a player: animals, animal bonus, buildings and 4 points per fully used expansion.</p>
+      <ul>
+        <li>On the bot's turn, press <em>Bot's turn</em> (or R). The bot tries every action space it can use, including each special building and payment it can afford. For each option it works out where it would place everything, then rates the result.</li>
+        <li>The rating is the bot's score after the action, plus estimates for animals that can still breed (only as far as its farm has room), free room, building resources, unused borders and partly used expansions. These estimates fall to zero as the game ends. The bot also checks the best options together with a second action in the same round.</li>
+        <li>The <em>Bot decision</em> panel lists its best options with their ratings. The bot's farm highlights what it built in its last turn this round. Copy its moves to the physical board if you keep one in sync.</li>
+        <li>The bot does not use the Assembly Hall or the Carpenter. It uses the Cattle Market, Animal Trader and Building Firm when they raise its rating.</li>
+      </ul>
       <h3>Shared supply</h3>
       <p>Stall tiles, feeding troughs, farm expansions and special buildings are shared. The app updates them when you tap Stall, Feeding Troughs, Expand or Special Building. If something else changes them (for example your Farm Well or Building Firm), correct the count with + / −. Use <em>Undo</em> (Ctrl+Z) for mistakes.</p>
       <p>Winner: the higher score. In a tie, the player who was not start player in round 1 wins.</p>
@@ -967,7 +1064,7 @@
   // ------------------------------------------------------------------
   // Wiring
   // ------------------------------------------------------------------
-  document.querySelectorAll('input[name=mode], input[name=draw]').forEach((el) => el.addEventListener('change', updateSetupVisibility));
+  document.querySelectorAll('input[name=mode], input[name=draw], input[name=opponent]').forEach((el) => el.addEventListener('change', updateSetupVisibility));
   $('pickFilter').addEventListener('input', () => {
     const q = $('pickFilter').value.trim().toLowerCase();
     $('pickList').querySelectorAll('label').forEach((l) => { l.classList.toggle('hidden', !!q && !l.dataset.name.includes(q)); });
