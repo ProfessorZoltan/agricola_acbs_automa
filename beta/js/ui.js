@@ -217,6 +217,9 @@
     } else if (S.phase === 'gameover') {
       const res = finalPlayerScore() != null ? E.result(S, finalPlayerScore()) : null;
       main = `<h3>Game over</h3><p>The ${isBot() ? 'bot' : 'Automa'} scores <strong>${fmt(E.opponentScore(S))}</strong> points.${res ? ' ' + esc(res.text) : ' Enter your score to see who won.'}</p>`;
+      main += S.pf
+        ? `<p class="final-note"><strong>Before you press Final scoring:</strong> review how your animals are placed on your farm. Animals in the Pen do not score, and each pasture or building holds one type unless its tile says otherwise. Tap a pasture or building to move animals, or press <em>Arrange animals automatically</em>, to get the most points.</p>`
+        : '<p class="final-note"><strong>Before you press Final scoring:</strong> review how your animals are placed on your farm board, so that as many animals as possible are housed and score.</p>';
       actions = '<button id="btnFinal" class="btn btn-primary btn-big">Final scoring</button>';
     }
     p.innerHTML = `<div>${main}</div><div class="prompt-actions">${actions}</div>`;
@@ -243,6 +246,14 @@
     return GOODS.filter((k) => g[k]).map((k) => `<span class="good">${icon(k)}${g[k]}</span>`).join('');
   }
 
+  // Icons shown on each action space.
+  const SPACE_ART = {
+    sp: ['start', 'wood'], wood3: ['wood', 'wood', 'wood'], stone1: ['stone'], stone2: ['stone', 'stone'],
+    fences: ['border', 'wood'], walls: ['border', 'stone'], bres: ['wood', 'stone', 'reed'], expand: ['expansion', 'border'],
+    stall: ['stall'], troughs: ['trough'], reedSheep: ['reed', 'sheep'], pigSheep: ['pig', 'sheep'],
+    stables: ['stable'], special1: ['building'], special2: ['building'], cowPig: ['cow', 'pig'], horseSheep: ['horse', 'sheep'],
+  };
+
   function spaceHtml(sp) {
     const st = S.spaces[sp.id];
     const clickable = !rolling && E.playerCanTake(S, sp.id);
@@ -254,7 +265,8 @@
     const title = `${sp.name}: ${sp.desc}${sp.refill ? ' Refill: ' + sp.refill + '.' : ''}`;
     return `<button class="${cls}" data-space="${sp.id}" ${clickable ? '' : 'tabindex="-1"'} title="${esc(title)}">
       ${isBot() ? '' : `<span class="die-badge">${dieValue(sp.id)}</span>`}
-      <span class="space-name">${esc(sp.name)}</span>
+      <span class="space-name">${isSpecial ? icon('building', 'space-inline') : ''}${esc(sp.name)}</span>
+      ${isSpecial ? '' : `<span class="space-art" aria-hidden="true">${SPACE_ART[sp.id].map((n) => icon(n)).join('')}</span>`}
       ${isSpecial ? '' : `<span class="space-goods">${goodsHtml(st.goods)}</span>`}
       ${!isSpecial && sp.refill ? `<span class="space-refill">${esc(sp.refill)} per round</span>` : ''}
       ${!isSpecial && !sp.refill ? `<span class="space-refill">${esc(sp.desc)}</span>` : ''}
@@ -450,12 +462,23 @@
     $('automa').querySelectorAll('[data-adj]').forEach((b) => b.addEventListener('click', () => commit(() => E.adjust(S, b.dataset.adj, +b.dataset.d))));
   }
 
+  // A cost as icons: "3 [wood] 2 [stone]"; alternatives are joined with "or".
+  function costHtml(c) {
+    const keys = ['wood', 'stone', 'reed', 'pig', 'cow'].filter((k) => c[k]);
+    if (!keys.length) return '<span class="cost-free">Free</span>';
+    return keys.map((k) => `<span class="cost-item" title="${c[k]} ${k}">${c[k]}${icon(k)}</span>`).join('');
+  }
+
   function buildingCard(b, opts) {
     const st = S.buildings[b.id];
     const owner = st.owner;
-    const cls = ['bld', b.basic ? 'basic' : '', owner ? 'taken-' + owner : '', opts && opts.pickable ? 'pickable' : ''].join(' ');
-    const chip = owner ? `<span class="chip ${owner}">${owner === 'player' ? 'Yours' : oppName()}</span>` : '<span class="chip">Available</span>';
-    const cost = b.alt ? `${E.costText(b.cost)} or ${b.alt.map(E.costText).join(' or ')}` : E.costText(b.cost);
+    // In the market, dim a building the player cannot pay for yet (only known when the farm is recorded).
+    const unaffordable = !!(opts && opts.market && !owner && S.pf && !E.pfPayOptions(S, b.id).length);
+    const cls = ['bld', b.basic ? 'basic' : '', owner ? 'taken-' + owner : '', opts && opts.pickable ? 'pickable' : '', unaffordable ? 'unaffordable' : ''].join(' ');
+    const chip = owner ? `<span class="chip ${owner}">${owner === 'player' ? 'Yours' : oppName()}</span>`
+      : `<span class="chip">${unaffordable ? 'Cannot afford yet' : 'Available'}</span>`;
+    const costText = b.alt ? `${E.costText(b.cost)} or ${b.alt.map(E.costText).join(' or ')}` : E.costText(b.cost);
+    const cost = [b.cost].concat(b.alt || []).map(costHtml).join('<span class="cost-or">or</span>');
     let btn = '';
     if (opts && opts.manage) {
       if (!owner) btn = `<button class="btn btn-small" data-own="${b.id}" data-v="1">Mark as yours</button>`;
@@ -463,7 +486,7 @@
     }
     return `<div class="${cls}" data-bld="${b.id}">
       <div class="bld-head"><span class="bld-name">${esc(b.name)}</span><span class="bld-pts">${esc(b.pts)} pts</span></div>
-      <div class="bld-cost">Cost: ${esc(cost)}</div>
+      <div class="bld-cost" title="Cost: ${esc(costText)}"><span class="cost-label">Cost</span>${cost}</div>
       <div class="bld-sum">${esc(b.summary)}</div>
       <div class="bld-foot">${chip}${btn}</div>
     </div>`;
@@ -480,7 +503,7 @@
         ${item('trough', 'Feeding troughs', 'troughs')}
         ${S.bordersGivenToPlayer ? `<span class="supply-item">${icon('border')} Borders the Automa gave you: ${S.bordersGivenToPlayer}</span>` : ''}
       </div>
-      <div class="bld-list">${inPlay.map((b) => buildingCard(b, { manage: true })).join('')}</div>`;
+      <div class="bld-list">${inPlay.map((b) => buildingCard(b, { manage: true, market: true })).join('')}</div>`;
     $('shared').querySelectorAll('[data-sup]').forEach((b) => b.addEventListener('click', () => commit(() => E.adjust(S, 'supply.' + b.dataset.sup, +b.dataset.d))));
     $('shared').querySelectorAll('[data-own]').forEach((b) => b.addEventListener('click', () => commit(() => E.setPlayerBuilding(S, b.dataset.own, b.dataset.v === '1'))));
   }

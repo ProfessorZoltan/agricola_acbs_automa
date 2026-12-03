@@ -323,3 +323,21 @@ legend { font-family: var(--serif); font-weight: 700; color: var(--wood-dark); p
 .vs-bot .board { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pfarm.bot .edge.fresh { background: #ffe26a; box-shadow: 0 0 0 2px var(--automa); }
 .pfarm.bot .pcell.fresh { box-shadow: 0 0 0 3px var(--automa) inset; }
+
+/* ---------- Building costs, market and action space art ---------- */
+.bld-cost { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .35rem; }
+.bld-cost .cost-label { font-size: .75rem; margin-right: .1rem; }
+.cost-item { display: inline-flex; align-items: center; gap: .05rem; font-weight: 700; color: var(--ink); }
+.cost-item .icon { width: 1.35em; height: 1.35em; }
+.cost-or { font-size: .72rem; font-style: italic; margin: 0 .1rem; }
+.cost-free { font-weight: 700; color: var(--ink); }
+.bld.unaffordable { opacity: .5; filter: grayscale(.6); }
+.bld.unaffordable:hover { opacity: .8; }
+.space-art {
+  position: absolute; left: 7px; bottom: 6px; display: flex; gap: 2px; align-items: flex-end;
+  opacity: .9; pointer-events: none; filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .6));
+}
+.space-art .icon { width: 26px; height: 26px; }
+.space .extra-tag { z-index: 1; }
+.space-name .space-inline { width: 1.2em; height: 1.2em; vertical-align: -0.2em; margin-right: .25rem; }
+.final-note { background: #fff4d6; border-left: 4px solid var(--gold); padding: .35rem .55rem; border-radius: 4px; font-size: .9rem; }
